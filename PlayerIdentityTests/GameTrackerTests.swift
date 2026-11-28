@@ -280,9 +280,7 @@ final class GameTrackerTests: XCTestCase {
         let d = ServerEntry(label: "D", host: "192.0.2.4", country: "tr")
         XCTAssertEqual(ServerCountryDisplay.sorted([a, b, c, d], ascending: true).map(\.label), ["C", "D", "A", "B"])
         XCTAssertEqual(ServerCountryDisplay.sorted([a, b, c, d], ascending: false).map(\.label), ["A", "D", "C", "B"])
-        XCTAssertEqual(ServersCard.nextCountrySort(nil), true)
-        XCTAssertEqual(ServersCard.nextCountrySort(true), false)
-        XCTAssertNil(ServersCard.nextCountrySort(false))
+        XCTAssertEqual(ServerListSorting.next(nil, tapping: .country), ServerSort(key: .country, ascending: true))
     }
 
     func testColumnTitleAndUnknownTexts() throws {

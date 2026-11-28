@@ -159,6 +159,9 @@ struct Snapshot: Codable, Sendable, Equatable {
     var activeProfileID: UUID? = nil
     /// §69.1 planned ban expiry notifications; absent in older records (= none).
     var banExpiryWatch: [BanExpiryWatch]? = nil
+    /// §82.6 automatic refresh of the server list (absent = off) and its interval in minutes (absent = 15).
+    var autoRefreshServers: Bool? = nil
+    var refreshIntervalMinutes: Int? = nil
 }
 
 extension Snapshot {
@@ -182,6 +185,8 @@ extension Snapshot {
         // A broken list never makes the record unreadable: the watches are planned again by the next lookup.
         let watches = (try? container.decodeIfPresent([BanExpiryWatch].self, forKey: .banExpiryWatch)) ?? nil
         banExpiryWatch = watches?.isEmpty == true ? nil : watches
+        autoRefreshServers = (try? container.decodeIfPresent(Bool.self, forKey: .autoRefreshServers)) ?? nil
+        refreshIntervalMinutes = (try? container.decodeIfPresent(Int.self, forKey: .refreshIntervalMinutes)) ?? nil
     }
 }
 

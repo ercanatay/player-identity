@@ -31,6 +31,7 @@ struct GeneralSettingsView: View {
     var body: some View {
         SettingsPage {
             banChecks
+            serverList
             NotificationSettingsSection(model: model)
             language
             app
@@ -64,6 +65,36 @@ struct GeneralSettingsView: View {
             SettingsDivider()
             SettingsSwitchRow(title: L10n.text(.settingsCountryLookup), caption: L10n.text(.settingsCountryLookupCaption),
                               isOn: $model.gameTrackerEnabled, identifier: "settingsGameTracker")
+        }
+    }
+
+    /// §82.6 Settings > General > Server list: auto refresh, interval, "Refresh Now".
+    private var serverList: some View {
+        SettingsSection(title: L10n.text(.settingsServerList)) {
+            SettingsSwitchRow(title: L10n.text(.settingsAutoRefresh), caption: L10n.text(.settingsAutoRefreshCaption),
+                              isOn: $model.autoRefreshServers, identifier: "settingsAutoRefresh")
+            SettingsDivider()
+            SettingsRow(title: L10n.text(.settingsAutoRefreshInterval)) {
+                Picker(L10n.text(.settingsAutoRefreshInterval), selection: $model.refreshIntervalMinutes) {
+                    ForEach(AutoRefreshSchedule.allowedMinutes, id: \.self) { minutes in
+                        Text(L10n.format(.settingsAutoRefreshMinutes, String(minutes))).tag(minutes)
+                    }
+                }
+                .pickerStyle(.menu)
+                .labelsHidden()
+                .fixedSize()
+                .disabled(!model.autoRefreshServers)
+                .accessibilityLabel(L10n.text(.settingsAutoRefreshInterval))
+                .accessibilityIdentifier("settingsRefreshInterval")
+            }
+            SettingsDivider()
+            HStack {
+                Button(L10n.text(.settingsRefreshNow)) { model.refreshLight() }
+                    .disabled(model.isRefreshing)
+                    .accessibilityIdentifier("settingsRefreshNow")
+                Spacer()
+            }
+            .padding(.vertical, Space.s2)
         }
     }
 

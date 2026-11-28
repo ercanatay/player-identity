@@ -147,12 +147,15 @@ enum Metrics {
         static let cid: CGFloat = 150
         /// §80 flag + ISO code (`🇹🇷 TR`).
         static let country: CGFloat = 72
-        static let info: CGFloat = 112
+        /// §82.9 the former map · players · ping column, split in three.
+        static let map: CGFloat = 104
+        static let players: CGFloat = 64
+        static let ping: CGFloat = 64
         static let ban: CGFloat = 196
         static let menu: CGFloat = 24
         static let gap: CGFloat = 12
         /// Below this table width the map · players · ping column folds into the server tooltip (720 pt windows).
-        static let compactTable: CGFloat = 720
+        static let compactTable: CGFloat = 860
     }
 
     /// §48 shared pieces of the secondary windows (History, Ban Matrix, Metrics card).

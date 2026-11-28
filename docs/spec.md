@@ -2291,3 +2291,64 @@ Ayrıştırılacak alanlar (etiket tabanlı, sayfa dili İngilizce):
 7. Testlerde gerçek ağ yok (enjekte fetcher); tüm testler geçer.
 8. l10n: yeni etiketler (“GameTracker”, “Server Manager”, “Last scanned”, “Average”, “Bots”, “Copy”, “Open GameTracker page”, “unavailable”) 26 dilde; parity yeşil.
 9. `sync-spec.sh --check` yeşil; repoda sunucu adresi/SteamID yok.
+
+## 82. Sunucu listesi: canlı oyuncu/harita, elle ve otomatik yenileme — v5.8, uygulama 2.29.0 build 60
+
+### 82.1 Amaç
+Sunucu listesinde **aktif oyuncu** (`9/32`) ve **current map** bilgisini güncel tutmak; **Yenile** ile hemen çekmek; **otomatik yenilemeyi** kullanıcının seçtiği aralıkla çalıştırmak.
+
+### 82.2 Gösterim
+- Liste satırında (mevcut düzende) **harita · oyuncu/max · ping**; değer yoksa `—`.
+- Başlık alanında **“Son güncelleme: 2 dk önce”** (göreli zaman); yenilenirken “güncelleniyor…”.
+- Veri kaynağı: **A2S_INFO** (canlı). GameTracker bilgileri (§81) bu yenilemenin parçası **değildir** (7 gün önbellek; panelden elle).
+
+### 82.3 Elle yenileme
+- **Yenile** düğmesi / ⌘R: tüm listelenen sunucular için **hafif yenileme** başlatır.
+- Hafif yenileme: kimlik/config yeniden okunmaz; yalnız ağ adımları (gerekirse DNS + A2S_INFO + ban kontrolü) çalışır.
+- Yenileme sırasında ikinci kez basılırsa önceki iptal edilir (mevcut `generation` deseni).
+
+### 82.4 Otomatik yenileme
+- Ayar: **“Otomatik yenile”** (varsayılan **kapalı**) + **aralık** seçimi: `1, 2, 5, 10, 15, 30, 60` dakika (varsayılan **15**).
+- Kapsam: yalnız **açık uygulama** (pencere görünürken veya menü çubuğu modu açıkken). Uygulama kapalıyken arka plan işi yok.
+- Menü çubuğu modundaki sabit 30 dk zamanlayıcı **bu ayarı kullanır** (tek kaynak).
+- Sistem uykusundan dönüşte: zamanı geçmişse **tek** yenileme (fırtına yok).
+- Ağ yoksa/başarısızsa: sonraki turda dener; **artan bekleme** (30 sn → 60 → 120, üst sınır 10 dk) ve başarıda normale döner.
+
+### 82.5 Görgü kuralları (51+ sunucu)
+- A2S istekleri **eşzamanlılık sınırı 4** + küçük **jitter** (0–250 ms) ile gönderilir.
+- Çevrimdışı bilinen sunucu bir tur atlanır; 3 ardışık başarısızlıktan sonra o sunucu **15 dk** denenmez.
+- GameTracker’a otomatik yenilemede **istek yok**; ülke/GT bilgisi yalnız önbellek süresi dolunca veya elle.
+
+### 82.6 Ayarlar
+- **Ayarlar → Genel → Sunucu listesi**: “Otomatik yenile” anahtarı, aralık seçici (Picker), “Şimdi yenile” düğmesi, kısa açıklama (ağ kullanımı).
+- Ayar profil dosyasında saklanır (`autoRefreshServers: Bool`, `refreshIntervalMinutes: Int`); varsayılan `false` / `15`.
+
+### 82.7 CLI
+- `servers refresh [--all|--watched] [--json]` → hafif yenileme; JSON’da güncellenen sayısı ve süre.
+- `servers auto-refresh <on|off> [--minutes N]` → ayarı okur/yazar (uygulama açıkken bir sonraki turda etkili).
+
+### 82.8 Kabul kriterleri ve testler
+1. `Yenile` tüm sunucular için A2S_INFO’yu yeniler; `players/max/map` güncellenir; “son güncelleme” tazelenir.
+2. Eşzamanlılık ≤4 ve jitter uygulanır (test: sahte taşıyıcı çağrı sırası/sayısı).
+3. Otomatik yenileme kapalıyken **hiç** zamanlayıcı/istek yok.
+4. Açıkken seçilen aralıkta çalışır; aralık değişince zamanlayıcı yeniden kurulur.
+5. Uyku dönüşü: tek yenileme; art arda tetiklenmez.
+6. Hata → artan bekleme; 3 hatadan sonra o sunucu 15 dk atlanır.
+7. Çevrimdışı sunucu turu bloklamaz; diğerleri güncellenir.
+8. GameTracker’a otomatik yenilemede istek yok (test: GT fetcher çağrılmadı).
+9. Menü çubuğu zamanlayıcısı ayarlanan aralığı kullanır.
+10. Ayar kalıcı; yeniden açılışta korunur; CLI `servers auto-refresh` çalışır.
+11. l10n: yeni metinler 26 dilde; parity yeşil. `sync-spec.sh --check` yeşil.
+
+### 82.9 Ayrı ve sıralanabilir kolonlar (v5.8.1)
+- Tek “bilgi” kolonu **üç ayrı kolona** ayrılır: **Harita**, **Oyuncu**, **Ping** (genişlik yettiğinde).
+- **Sıralama:** kolon başlığına tıklama döngüsü **artan → azalan → liste sırası** (Ülke kolonundaki desenin aynısı). Aynı anda **tek** sıralama etkin; başka başlığa tıklayınca önceki kapanır.
+  - **Harita:** metin, büyük/küçük harf duyarsız (A→Z / Z→A); değeri olmayanlar sonda.
+  - **Oyuncu:** sayısal (mevcut oyuncu); eşitlikte max, sonra liste sırası; değeri olmayanlar sonda.
+  - **Ping:** sayısal (ms); değeri olmayanlar sonda.
+- Başlıkta etkin sıralama için **şevron**; erişilebilirlik etiketi ve `accessibilityIdentifier` (`mapSort`, `playersSort`, `pingSort`).
+- **Dar pencere:** mevcut davranış korunur — üç kolon tooltip’e katlanır (`showsInfo == false`).
+- Satır değerleri: Harita `de_dust2`; Oyuncu `9/32` (sıralama mevcut sayıya göre); Ping `14 ms`.
+- Sıralama oturumluk (kalıcı değil); liste sırası varsayılan.
+- l10n: yeni başlıklar + yardım metinleri 26 dilde; parity yeşil.
+- Testler: her kolon için artan/azalan/liste sırası döngüsü, eksik değerlerin sonda olması, tek aktif sıralama, dar pencere katlaması.

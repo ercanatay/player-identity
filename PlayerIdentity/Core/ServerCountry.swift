@@ -326,15 +326,77 @@ enum ServerCountryDisplay {
 
     /// Sorts rows by country code (unknown last), keeping the existing order for equal codes.
     static func sorted(_ servers: [ServerEntry], ascending: Bool) -> [ServerEntry] {
-        servers.enumerated().sorted { lhs, rhs in
-            switch (lhs.element.country, rhs.element.country) {
-            case (nil, nil): return lhs.offset < rhs.offset
-            case (nil, _): return false
-            case (_, nil): return true
-            case (let a?, let b?):
-                if a == b { return lhs.offset < rhs.offset }
-                return ascending ? a < b : a > b
+        ServerListSorting.sorted(servers, by: ServerSort(key: .country, ascending: ascending))
+    }
+}
+
+// MARK: - §82.9 sortable columns
+
+/// The columns of the server list that sort on a header click (§80.6, §82.9).
+enum ServerSortKey: Sendable, Equatable, CaseIterable {
+    case country, map, players, ping
+}
+
+/// One active sort (session only). `nil` anywhere means the list order.
+struct ServerSort: Sendable, Equatable {
+    var key: ServerSortKey
+    var ascending: Bool
+}
+
+enum ServerListSorting {
+    /// The click cycle of a header: list order → ascending → descending → list order. Another column starts at
+    /// ascending and closes the previous one (only one sort is active).
+    static func next(_ current: ServerSort?, tapping key: ServerSortKey) -> ServerSort? {
+        guard let current, current.key == key else { return ServerSort(key: key, ascending: true) }
+        return current.ascending ? ServerSort(key: key, ascending: false) : nil
+    }
+
+    /// The rows in sorted order; rows without a value always come last (whatever the direction) and equal rows keep
+    /// the list order. Players sort by the current count, then the maximum.
+    static func sorted(_ servers: [ServerEntry], by sort: ServerSort?) -> [ServerEntry] {
+        guard let sort else { return servers }
+        return servers.enumerated().sorted { lhs, rhs in
+            let a = lhs.element, b = rhs.element
+            switch sort.key {
+            case .country:
+                return order(a.country, b.country, ascending: sort.ascending, lhsIndex: lhs.offset, rhsIndex: rhs.offset) { $0 < $1 }
+            case .map:
+                return order(mapName(a), mapName(b), ascending: sort.ascending, lhsIndex: lhs.offset, rhsIndex: rhs.offset) {
+                    $0.compare($1, options: [.caseInsensitive, .numeric]) == .orderedAscending
+                } equal: { $0.compare($1, options: [.caseInsensitive, .numeric]) == .orderedSame }
+            case .players:
+                return order(playerKey(a), playerKey(b), ascending: sort.ascending, lhsIndex: lhs.offset, rhsIndex: rhs.offset) {
+                    $0.current != $1.current ? $0.current < $1.current : $0.maximum < $1.maximum
+                }
+            case .ping:
+                return order(a.banCheck?.info?.pingMillis, b.banCheck?.info?.pingMillis, ascending: sort.ascending,
+                             lhsIndex: lhs.offset, rhsIndex: rhs.offset) { $0 < $1 }
             }
         }.map(\.element)
+    }
+
+    private static func mapName(_ entry: ServerEntry) -> String? {
+        guard let map = entry.banCheck?.info?.map?.trimmingCharacters(in: .whitespaces), !map.isEmpty else { return nil }
+        return map
+    }
+
+    private struct PlayerKey { let current: Int; let maximum: Int }
+
+    private static func playerKey(_ entry: ServerEntry) -> PlayerKey? {
+        entry.banCheck?.info?.players.map { PlayerKey(current: $0, maximum: entry.banCheck?.info?.maxPlayers ?? 0) }
+    }
+
+    /// Missing values last; otherwise by `less` (reversed when descending); ties keep the list order.
+    private static func order<T>(_ lhs: T?, _ rhs: T?, ascending: Bool, lhsIndex: Int, rhsIndex: Int,
+                                 less: (T, T) -> Bool, equal: ((T, T) -> Bool)? = nil) -> Bool {
+        switch (lhs, rhs) {
+        case (nil, nil): return lhsIndex < rhsIndex
+        case (nil, _): return false
+        case (_, nil): return true
+        case (let a?, let b?):
+            let same = equal.map { $0(a, b) } ?? (!less(a, b) && !less(b, a))
+            if same { return lhsIndex < rhsIndex }
+            return ascending ? less(a, b) : less(b, a)
+        }
     }
 }
