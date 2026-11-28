@@ -50,7 +50,7 @@ struct MenuBarMenu: View {
             quickItem(item)
         }
         Divider()
-        Button(L10n.text(.actionRefresh)) { model.refresh() }
+        Button(L10n.text(.actionRefresh)) { model.refreshLight() }
             .keyboardShortcut("r")
             .disabled(model.isRefreshing || model.isDataOperationRunning)
         Button(L10n.text(.menuBarSettings)) {

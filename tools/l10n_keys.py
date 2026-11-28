@@ -1514,6 +1514,22 @@ KEYS = [
     ("gtUnavailable", "gt.unavailable", "GameTracker bilgisi alınamadı", "GameTracker information unavailable"),
     ("gtPrivacy", "gt.privacy", "Sunucu adresi gametracker.com’a gönderilir.", "The server address is sent to gametracker.com."),
     ("gtOff", "gt.off", "GameTracker, Ayarlar’da kapalı.", "GameTracker is switched off in Settings."),
+    ("topbarLastUpdated", "topbar.lastUpdated", "Son güncelleme: %@", "Last updated: %@"),
+    ("topbarUpdating", "topbar.updating", "Güncelleniyor…", "Updating…"),
+    ("settingsServerList", "settings.serverList", "Sunucu listesi", "Server List"),
+    ("settingsAutoRefresh", "settings.autoRefresh", "Otomatik yenile", "Auto refresh"),
+    ("settingsAutoRefreshCaption", "settings.autoRefreshCaption", "Uygulama açıkken seçilen aralıkta her sunucudan oyuncu ve harita bilgisi istenir. Az miktarda ağ kullanır; GameTracker’a otomatik istek yapılmaz.", "While the app is open, every server is asked for its players and map at the chosen interval. This uses a little network; GameTracker is never asked automatically."),
+    ("settingsAutoRefreshInterval", "settings.autoRefreshInterval", "Aralık", "Interval"),
+    ("settingsAutoRefreshMinutes", "settings.autoRefreshMinutes", "%@ dk", "%@ min"),
+    ("settingsRefreshNow", "settings.refreshNow", "Şimdi yenile", "Refresh Now"),
+    ("serversColumnMap", "servers.column.map", "Harita", "Map"),
+    ("serversColumnPlayers", "servers.column.players", "Oyuncu", "Players"),
+    ("serversColumnPing", "servers.column.ping", "Ping", "Ping"),
+    ("serversColumnMapHelp", "servers.column.mapHelp", "Haritaya göre sırala", "Sort by map"),
+    ("serversColumnPlayersHelp", "servers.column.playersHelp", "Oyuncu sayısına göre sırala", "Sort by players"),
+    ("serversColumnPingHelp", "servers.column.pingHelp", "Pinge göre sırala", "Sort by ping"),
+    ("serversSortAscending", "servers.sort.ascending", "artan sıralı", "sorted ascending"),
+    ("serversSortDescending", "servers.sort.descending", "azalan sıralı", "sorted descending"),
 ]
 
 # InfoPlist.strings of every language: the Turkish product name for `tr`, the English one everywhere else.

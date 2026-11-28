@@ -294,6 +294,90 @@ extension CLIRunner {
                          stderr: "")
     }
 
+    /// §82.7 `servers refresh [--all|--watched]`: one light round (A2S_INFO + ban check, at most 4 at once) over the
+    /// saved servers; the new results are written into the record (a copy is kept). No GameTracker request.
+    static func serversRefresh(watchedOnly: Bool, json: Bool, context: CLIContext) async -> CLIResult {
+        var snapshot: Snapshot
+        switch loadRecord(command: "servers", json: json, context: context) {
+        case .success(let value): snapshot = value
+        case .failure(let failure): return failure.result
+        }
+        let started = context.clock()
+        let rawID = localRawID(context: context)
+        let name = snapshot.displayName.isEmpty ? "player" : snapshot.displayName
+        var requests: [BanCheckRequest] = []
+        for entry in snapshot.servers where !watchedOnly || entry.watch {
+            guard HostValidator.isValidPort(entry.port),
+                  case .success(let address) = await resolve(entry.host, context: context), address != .localMachine else { continue }
+            requests.append(BanCheckRequest(serverID: entry.id, host: entry.host, port: entry.port,
+                                            endpoint: UDPEndpoint(address: address, port: UInt16(entry.port)),
+                                            cid: nil, name: name, rawID: rawID, knownProtocol: StatusEvaluator.protocolOf(entry)))
+        }
+        let checker = BanChecker(transport: context.udpTransport, now: context.now)
+        let checks = await BanCheckRunner.run(requests, checker: checker, scheduler: BanCheckScheduler(), pacing: .live)
+        var updated = 0
+        var results: [[String: Any]] = []
+        for request in requests {
+            guard let check = checks[request.serverID], let index = snapshot.servers.firstIndex(where: { $0.id == request.serverID }) else {
+                continue
+            }
+            snapshot.servers[index].banCheck = check
+            if check.status != .unreachable { updated += 1 }
+            results.append(["index": index + 1, "host": request.host, "port": request.port, "status": check.status.rawValue,
+                            "map": check.info?.map ?? NSNull(), "players": check.info?.players ?? NSNull(),
+                            "maxPlayers": check.info?.maxPlayers ?? NSNull(),
+                            "pingMillis": check.info?.pingMillis ?? NSNull()])
+        }
+        let seconds = max(0, context.clock().timeIntervalSince(started))
+        var backup: URL?
+        if !checks.isEmpty {
+            switch saveRecord(snapshot, command: "servers", json: json, context: context) {
+            case .success(let url): backup = url
+            case .failure(let failure): return failure.result
+            }
+        }
+        if json {
+            return success(json: ["schemaVersion": CLIContext.jsonSchemaVersion, "command": "servers", "action": "refresh",
+                                  "snapshot": context.snapshotURL.path, "total": requests.count, "updated": updated,
+                                  "durationSeconds": (seconds * 10).rounded() / 10, "results": results,
+                                  "recordBackup": backup?.path ?? NSNull()])
+        }
+        return CLIResult(exitCode: CLIExit.ok,
+                         stdout: "refreshed \(updated) of \(requests.count) servers in \(String(format: "%.1f", seconds)) s\n"
+                             + (checks.isEmpty ? "" : "reopen Cybokron Player Identity if it is running\n"),
+                         stderr: "")
+    }
+
+    /// §82.7 `servers auto-refresh [on|off] [--minutes N]`: shows or sets `autoRefreshServers` / `refreshIntervalMinutes`
+    /// in the saved record (a copy is kept); the open app takes it over at its next round.
+    static func serversAutoRefresh(enable: Bool?, minutes: Int?, json: Bool, context: CLIContext) -> CLIResult {
+        var snapshot: Snapshot
+        switch loadRecord(command: "servers", json: json, context: context) {
+        case .success(let value): snapshot = value
+        case .failure(let failure): return failure.result
+        }
+        var backup: URL?
+        let changing = enable != nil || minutes != nil
+        if changing {
+            if let enable { snapshot.autoRefreshServers = enable }
+            if let minutes { snapshot.refreshIntervalMinutes = minutes }
+            switch saveRecord(snapshot, command: "servers", json: json, context: context) {
+            case .success(let url): backup = url
+            case .failure(let failure): return failure.result
+            }
+        }
+        let on = snapshot.autoRefreshServers ?? false
+        let interval = AutoRefreshSchedule.normalized(snapshot.refreshIntervalMinutes)
+        if json {
+            return success(json: ["schemaVersion": CLIContext.jsonSchemaVersion, "command": "servers",
+                                  "action": "auto-refresh", "snapshot": context.snapshotURL.path, "enabled": on,
+                                  "minutes": interval, "changed": changing, "recordBackup": backup?.path ?? NSNull()])
+        }
+        return CLIResult(exitCode: CLIExit.ok,
+                         stdout: "auto refresh: \(on ? "on" : "off"), every \(interval) min"
+                             + (changing ? "\nthe open app uses it at its next round\n" : "\n"), stderr: "")
+    }
+
     /// §81 `servers gt <host:port|index> [--refresh] [--json]`: the stored facts while they are younger than 7 days,
     /// otherwise (or with `--refresh`) one new request. A failed request keeps what is stored.
     static func serversGameTracker(target: String, refresh: Bool, json: Bool, context: CLIContext) async -> CLIResult {
@@ -576,7 +660,11 @@ extension CLIRunner {
          "cid": entry.cid, "ban": entry.banCheck?.status.rawValue ?? NSNull(),
          "country": entry.country ?? NSNull(), "countryCheckedAt": entry.countryCheckedAt.map(iso) ?? NSNull(),
          "gameTracker": gameTrackerJSON(entry.gameTracker),
-         "gameTrackerCheckedAt": entry.gameTrackerCheckedAt.map(iso) ?? NSNull()]
+         "gameTrackerCheckedAt": entry.gameTrackerCheckedAt.map(iso) ?? NSNull(),
+         // §82 the live A2S facts of the last check (`servers refresh` renews them).
+         "map": entry.banCheck?.info?.map ?? NSNull(), "players": entry.banCheck?.info?.players ?? NSNull(),
+         "maxPlayers": entry.banCheck?.info?.maxPlayers ?? NSNull(),
+         "pingMillis": entry.banCheck?.info?.pingMillis ?? NSNull()]
     }
 
     private static func countsJSON(_ counts: FullBackupManifest.Counts) -> [String: Any] {

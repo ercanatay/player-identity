@@ -451,21 +451,29 @@ actor BanCheckScheduler {
 }
 
 enum BanCheckRunner {
-    /// Runs checks in parallel; requests hitting the 10 s throttle are omitted from the result. Cancellable.
+    /// Runs checks in parallel (at most `pacing.limit` at once, §82.5, each after the pacing pause); requests hitting
+    /// the 10 s throttle are omitted from the result. Cancellable.
     static func run(_ requests: [BanCheckRequest], checker: BanChecker,
-                    scheduler: BanCheckScheduler) async -> [UUID: BanCheck] {
+                    scheduler: BanCheckScheduler, pacing: BanCheckPacing = .immediate) async -> [UUID: BanCheck] {
         await withTaskGroup(of: (UUID, BanCheck?).self) { group in
-            for request in requests {
+            var next = requests.makeIterator()
+            var running = 0
+            func addNext() -> Bool {
+                guard let request = next.next() else { return false }
                 group.addTask {
-                    guard await scheduler.reserve(request.endpoint.key, now: checker.now()) else {
+                    await pacing.jitter()
+                    guard !Task.isCancelled, await scheduler.reserve(request.endpoint.key, now: checker.now()) else {
                         return (request.serverID, nil)
                     }
                     return (request.serverID, try? await checker.check(request))
                 }
+                return true
             }
+            while running < max(1, pacing.limit), addNext() { running += 1 }
             var results: [UUID: BanCheck] = [:]
             for await (id, check) in group {
                 if let check { results[id] = check }
+                _ = addNext()
             }
             return results
         }

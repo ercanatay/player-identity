@@ -5,6 +5,20 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.29.0] - 2026-11-28
+
+### Added
+- **Live server list** (spec §82): each row shows its map, players (`9/32`) and ping from A2S_INFO; the toolbar says **Last updated: 2 min ago** (redrawn every 30 seconds) and **Updating…** while a refresh runs.
+- **Light refresh**: the toolbar button, ⌘R, the menu bar item and Settings › **Refresh Now** only run the network steps (DNS when needed, A2S_INFO, ban check) and do not read the identity or config again; a second press cancels the first. The full refresh (start, Retry) is unchanged.
+- **Auto refresh** (Settings › General › Server List; off by default): interval 1, 2, 5, 10, 15 (default), 30 or 60 minutes, only while the app runs. The menu bar timer is the same timer and uses this interval (it used to be a fixed 30 minutes). After sleep one round runs if one is due. Both settings live in `profile.json` (`autoRefreshServers`, `refreshIntervalMinutes`).
+- **Good manners with many servers**: at most 4 A2S checks at once with 0–250 ms of jitter before each; a server known to be offline is skipped for one round and a server that failed three times in a row is left alone for 15 minutes; after a round in which nobody answered the wait grows 30 s → 60 → 120 … up to 10 minutes and returns to normal after an answer. GameTracker is never asked automatically.
+- **Separate, sortable columns** (spec §82.9): the former map · players · ping column is now **Map**, **Players** and **Ping**; with **Country** every header sorts on click (ascending → descending → list order, one sort at a time, empty values last, players numeric then maximum). They fold into the server tooltip in narrow windows (below 860 pt).
+- **CLI**: `servers refresh [--all|--watched] [--json]` (light refresh; JSON has the number of updated servers and the duration) and `servers auto-refresh [on|off] [--minutes N]`.
+- 16 new localization keys (`topbar.lastUpdated`, `topbar.updating`, `settings.serverList`, `settings.autoRefresh*`, `settings.refreshNow`, `servers.column.map|players|ping*`, `servers.sort.*`).
+
+### Changed
+- The toolbar shows a relative "Last updated" time instead of "Last check: HH:mm:ss".
+
 ## [2.28.0] - 2026-11-28
 
 ### Added

@@ -23,7 +23,7 @@ struct PlayerIdentityApp: App {
             // §6: the Refresh button is disabled while refreshing; ⌘R always works and,
             // if pressed during a refresh, cancels the previous one so the latest request wins.
             CommandGroup(before: .toolbar) {
-                Button(L10n.text(.actionRefresh)) { appDelegate.model.refresh() }
+                Button(L10n.text(.actionRefresh)) { appDelegate.model.refreshLight() }
                     .keyboardShortcut("r", modifiers: .command)
             }
             CommandGroup(replacing: .saveItem) {

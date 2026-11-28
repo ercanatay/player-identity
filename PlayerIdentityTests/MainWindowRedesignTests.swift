@@ -102,7 +102,7 @@ final class MainWindowRedesignTests: XCTestCase {
             let idle = ToolbarStatusText(model: model)
             XCTAssertEqual(idle.label, "Not checked yet")
             XCTAssertEqual(idle.detail, "")
-            XCTAssertEqual(idle.lastCheck, "Last check: —")
+            XCTAssertEqual(idle.lastCheck, "Last updated: —")
         }
         model.addServer(ServerDraft(label: "Demo RPG", host: "192.0.2.10"))
         await model.refresh().value

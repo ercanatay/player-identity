@@ -113,6 +113,10 @@ enum CLICommand: Sendable, Equatable {
     case serversRefreshCountry(target: String?, all: Bool, json: Bool)
     /// §81 `servers gt <host:port|index> [--refresh] [--json]`.
     case serversGameTracker(target: String, refresh: Bool, json: Bool)
+    /// §82.7 `servers refresh [--all|--watched] [--json]`: the light refresh (A2S_INFO + ban check) of the saved servers.
+    case serversRefresh(watchedOnly: Bool, json: Bool)
+    /// §82.7 `servers auto-refresh [on|off] [--minutes N]`: reads or writes the setting in the saved record.
+    case serversAutoRefresh(enable: Bool?, minutes: Int?, json: Bool)
     case serversRemove(target: String, yes: Bool, json: Bool)
     case diagnostics(out: String?, json: Bool)
     // §67.1 diagnosis commands (CLIDiagnose.swift).
@@ -170,11 +174,11 @@ enum CLIParser {
             }
             switch name {
             case "--json", "--version", "--help", "-h", "--no-metrics", "--check", "--install", "--yes", "--watch",
-                 "--fail-on-ban", "--unmasked", "--macos-identity", "--no-country", "--all", "--refresh":
+                 "--fail-on-ban", "--unmasked", "--macos-identity", "--no-country", "--all", "--refresh", "--watched":
                 guard inlineValue == nil else { return .failure(CLIUsageError(message: "\(name) takes no value")) }
                 flags.insert(name == "-h" ? "--help" : name)
             case "--raw-id", "--cid", "--timeout", "--app", "--out", "--label", "--group", "--days", "--confirm", "--server",
-                 "--identity":
+                 "--identity", "--minutes":
                 guard options[name] == nil else { return .failure(CLIUsageError(message: "\(name) given twice")) }
                 if let inlineValue {
                     options[name] = inlineValue
@@ -205,7 +209,7 @@ enum CLIParser {
             return .failure(CLIUsageError(message: "--yes is only valid for update, restore, servers remove, "
                                           + "engine install-compatible and join"))
         }
-        if let flag = ["--no-country", "--all", "--refresh"].first(where: flags.contains), command != "servers" {
+        if let flag = ["--no-country", "--all", "--refresh", "--watched"].first(where: flags.contains), command != "servers" {
             return .failure(CLIUsageError(message: "\(flag) is only valid for servers"))
         }
         if flags.contains("--watch"), command != "servers" {
@@ -341,7 +345,7 @@ enum CLIParser {
     private static func parseServers(_ rest: [String], options: [String: String], flags: Set<String>,
                                      json: Bool) -> Result<CLICommand, CLIUsageError> {
         guard let action = rest.first else {
-            return .failure(CLIUsageError(message: "servers needs list, add, remove, refresh-country or gt"))
+            return .failure(CLIUsageError(message: "servers needs list, add, remove, refresh, auto-refresh, refresh-country or gt"))
         }
         let arguments = Array(rest.dropFirst())
         func allow(_ allowed: Set<String>) -> CLIUsageError? {
@@ -355,8 +359,11 @@ enum CLIParser {
         let refresh = flags.contains("--refresh")
         if refresh, action != "gt" { return .failure(CLIUsageError(message: "--refresh is only valid for servers gt")) }
         if noCountry, action != "add" { return .failure(CLIUsageError(message: "--no-country is only valid for servers add")) }
-        if all, action != "refresh-country" {
-            return .failure(CLIUsageError(message: "--all is only valid for servers refresh-country"))
+        if all, !["refresh-country", "refresh"].contains(action) {
+            return .failure(CLIUsageError(message: "--all is only valid for servers refresh-country and servers refresh"))
+        }
+        if flags.contains("--watched"), action != "refresh" {
+            return .failure(CLIUsageError(message: "--watched is only valid for servers refresh"))
         }
         switch action {
         case "list":
@@ -375,6 +382,33 @@ enum CLIParser {
             }
             return .success(.serversAdd(entry: arguments[0], label: value("--label"), group: value("--group"), watch: watch,
                                         json: json, noCountry: noCountry))
+        case "refresh":
+            if let error = allow([]) { return .failure(error) }
+            if yes || watch { return .failure(CLIUsageError(message: "servers refresh takes no --yes or --watch")) }
+            guard arguments.isEmpty else { return .failure(CLIUsageError(message: "servers refresh takes no arguments")) }
+            if all, flags.contains("--watched") {
+                return .failure(CLIUsageError(message: "use either --all or --watched"))
+            }
+            return .success(.serversRefresh(watchedOnly: flags.contains("--watched"), json: json))
+        case "auto-refresh":
+            if let error = allow(["--minutes"]) { return .failure(error) }
+            if yes || watch { return .failure(CLIUsageError(message: "servers auto-refresh takes no --yes or --watch")) }
+            var enable: Bool?
+            if let word = arguments.first {
+                guard arguments.count == 1, ["on", "off"].contains(word) else {
+                    return .failure(CLIUsageError(message: "servers auto-refresh takes on or off"))
+                }
+                enable = word == "on"
+            }
+            var minutes: Int?
+            if let text = options["--minutes"] {
+                guard let value = Int(text), AutoRefreshSchedule.allowedMinutes.contains(value) else {
+                    return .failure(CLIUsageError(message: "--minutes must be one of "
+                        + AutoRefreshSchedule.allowedMinutes.map(String.init).joined(separator: ", ")))
+                }
+                minutes = value
+            }
+            return .success(.serversAutoRefresh(enable: enable, minutes: minutes, json: json))
         case "gt":
             if let error = allow([]) { return .failure(error) }
             if yes || watch { return .failure(CLIUsageError(message: "servers gt takes no --yes or --watch")) }
@@ -403,7 +437,7 @@ enum CLIParser {
             }
             return .success(.serversRemove(target: arguments[0], yes: yes, json: json))
         default:
-            return .failure(CLIUsageError(message: "unknown servers action \(action) (list, add, remove, refresh-country or gt)"))
+            return .failure(CLIUsageError(message: "unknown servers action \(action) (list, add, remove, refresh, auto-refresh, refresh-country or gt)"))
         }
     }
 
@@ -582,6 +616,10 @@ enum CLIRunner {
                                                              add a server to the saved record; its country is
                                                              looked up at gametracker.com unless --no-country
       servers remove <host:port|index> [--yes] [--json]      remove a server from the saved record
+      servers refresh [--all|--watched] [--json]             light refresh now: players, map and ping (A2S_INFO)
+                                                             and the ban check of the saved servers
+      servers auto-refresh [on|off] [--minutes N]            read or set the app's auto refresh (minutes: 1, 2,
+                                                             5, 10, 15, 30, 60); the open app uses it next round
       servers gt <host:port|index> [--refresh] [--json]      GameTracker facts (rank, last scan, players, bots,
                                                              monthly average, server manager, clan); cached
                                                              7 days, --refresh asks again
@@ -685,6 +723,10 @@ enum CLIRunner {
         case .serversAdd(let entry, let label, let group, let watch, let json, let noCountry):
             return await serversAdd(entry: entry, label: label, group: group, watch: watch, json: json,
                                     noCountry: noCountry, context: context)
+        case .serversRefresh(let watchedOnly, let json):
+            return await serversRefresh(watchedOnly: watchedOnly, json: json, context: context)
+        case .serversAutoRefresh(let enable, let minutes, let json):
+            return serversAutoRefresh(enable: enable, minutes: minutes, json: json, context: context)
         case .serversGameTracker(let target, let refresh, let json):
             return await serversGameTracker(target: target, refresh: refresh, json: json, context: context)
         case .serversRefreshCountry(let target, let all, let json):
@@ -901,7 +943,7 @@ enum CLIRunner {
         return try? reader.read(gamedir: gamedir).get().rawID
     }
 
-    private static func resolve(_ host: String, context: CLIContext) async -> Result<ServerAddress, ResolutionError> {
+    static func resolve(_ host: String, context: CLIContext) async -> Result<ServerAddress, ResolutionError> {
         switch HostValidator.classify(host) {
         case .address(let address)?: return .success(address)
         case nil: return .failure(.invalidHostname)

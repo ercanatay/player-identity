@@ -47,6 +47,10 @@ struct AppDependencies {
     var steamSleep: @Sendable (TimeInterval) async -> Void = { try? await Task.sleep(for: .seconds($0)) }
     /// §79: watch the Steam client's quit / launch (NSWorkspace); off in tests (they call the handlers).
     var observesSteamLifecycle = false
+    /// §82: A2S pacing of the refresh (at most 4 at once + jitter; the default has no pause) and the system wake
+    /// notification (off in tests, which call `systemDidWake()`).
+    var banPacing: BanCheckPacing = .immediate
+    var observesSystemWake = false
     /// §80/§81: GameTracker lookup of country and server information (the default makes no request).
     var gameTrackerFetcher: any GameTrackerFetching = UnavailableGameTrackerFetcher()
     /// §30: launch at login; `nil` = not available (tests inject a fake).
@@ -150,6 +154,8 @@ struct AppDependencies {
         deps.steamBrokerEnvironment = SystemSteamBrokerEnvironment()
         deps.steamBrokerControl = SystemSteamBrokerProcessControl()
         deps.observesSteamLifecycle = true
+        deps.banPacing = .live
+        deps.observesSystemWake = true
         deps.gameTrackerFetcher = GameTrackerFetcher()
         deps.engineInstallerFactory = { EngineInstaller.live(environment: $0) }
         return deps
@@ -279,15 +285,43 @@ final class AppModel {
         didSet {
             guard menuBarEnabled != oldValue else { return }
             MenuBarPreferences(showInMenuBar: menuBarEnabled).save(to: deps.defaults)
-            if backgroundTasksActive {
-                if menuBarEnabled { startMenuBarRefresh() } else { stopMenuBarRefresh() }
-            }
+            updateAutoRefreshTimer()
         }
     }
+    /// §82.4/§82.6 "Auto refresh" (off by default) and its interval in minutes (1, 2, 5, 10, 15, 30, 60; default 15).
+    /// Stored in the profile record (`autoRefreshServers`, `refreshIntervalMinutes`), mirrored in the preferences
+    /// while there is no record yet. The window timer and the menu bar timer both use this interval.
+    var autoRefreshServers: Bool {
+        didSet {
+            guard autoRefreshServers != oldValue, !applyingAutoRefreshRecord else { return }
+            persistAutoRefreshSettings()
+            updateAutoRefreshTimer()
+        }
+    }
+    var refreshIntervalMinutes: Int {
+        didSet {
+            guard !applyingAutoRefreshRecord else { return }
+            let allowed = AutoRefreshSchedule.normalized(refreshIntervalMinutes)
+            guard allowed == refreshIntervalMinutes else { refreshIntervalMinutes = allowed; return }
+            guard refreshIntervalMinutes != oldValue else { return }
+            persistAutoRefreshSettings()
+            updateAutoRefreshTimer()   // a new interval starts the timer again
+        }
+    }
+    @ObservationIgnored private var applyingAutoRefreshRecord = false
+    /// Rows asked / skipped by the automatic rounds (§82.5) and the failed rounds in a row (§82.4 backoff).
+    @ObservationIgnored private var autoRefreshPolicy = AutoRefreshPolicy()
+    @ObservationIgnored private(set) var autoRefreshFailures = 0
+    @ObservationIgnored private var lastWakeRefresh: Date?
+    @ObservationIgnored private var wakeObserver: (any NSObjectProtocol)?
     private(set) var loginItemStatus: LoginItemStatus = .notRegistered
     /// Last launch-at-login error, shown under the switch.
     var loginItemError: LoginItemError?
     @ObservationIgnored private var menuBarTask: Task<Void, Never>?
+    /// `true` while the refresh timer runs (menu bar mode or "Auto refresh", only while the app runs).
+    var isAutoRefreshTimerRunning: Bool { menuBarTask != nil }
+    /// How often the timer was (re)started (a new interval starts it again).
+    @ObservationIgnored private(set) var autoRefreshTimerStarts = 0
     /// §60: row selected in the main window's server table (the menu bar "Copy CID" target); not saved.
     var selectedServerID: UUID?
     /// §60: result of the last menu bar copy ("Copied" for 2 seconds, a failure until the next copy).
@@ -530,6 +564,10 @@ final class AppModel {
                                                   soonEnabled: soonEnabled, now: dependencies.now())
         recentNames = dependencies.defaults.stringArray(forKey: Self.recentNamesDefaultsKey) ?? []
         menuBarEnabled = MenuBarPreferences(defaults: dependencies.defaults).showInMenuBar
+        autoRefreshServers = snapshot?.autoRefreshServers
+            ?? (dependencies.defaults.object(forKey: "autoRefreshServers") as? Bool) ?? false
+        refreshIntervalMinutes = AutoRefreshSchedule.normalized(snapshot?.refreshIntervalMinutes
+            ?? dependencies.defaults.object(forKey: "refreshIntervalMinutes") as? Int)
         watchState = WatchStateStore(fileURL: dependencies.paths.watchStateFile).load()
         let steamStore = SteamIdentityStore(paths: dependencies.paths)
         steamEndpoint = steamStore.loadEndpoint()
@@ -549,6 +587,7 @@ final class AppModel {
         }
         refreshBackupInfo()
         observeSteamLifecycle()
+        observeSystemWake()
         reindexSpotlight()
         syncFolder = dependencies.defaults.string(forKey: DefaultsKey.syncFolder).flatMap {
             $0.isEmpty ? nil : URL(fileURLWithPath: $0, isDirectory: true)
@@ -579,46 +618,58 @@ final class AppModel {
         startRefresh(includeNetwork: true)
     }
 
-    private func startRefresh(includeNetwork: Bool) -> Task<Void, Never> {
+    /// §82.3 "Refresh" / ⌘R / "Refresh Now": once the identity and the settings are loaded it only runs the network
+    /// steps (DNS when needed, A2S_INFO, ban check); a second press cancels the first (`generation`). Before the first
+    /// full refresh it is the full one.
+    @discardableResult
+    func refreshLight() -> Task<Void, Never> {
+        startRefresh(includeNetwork: true, light: identity != nil && lastChecked != nil)
+    }
+
+    /// §82.3 the light refresh: no identity / config reading; only DNS (when needed), A2S_INFO and the ban check.
+    /// `auto` = a round of the timer: it follows the etiquette of §82.5 (skips, pauses).
+    private func startRefresh(includeNetwork: Bool, light: Bool = false, auto: Bool = false) -> Task<Void, Never> {
         // §49.2: no refresh while a restore or an erase replaces the files (each refreshes itself when done).
         guard !isDataOperationRunning else { return Task {} }
         generation += 1
         let current = generation
         refreshTask?.cancel()
         isRefreshing = true
-        let task = Task { await self.runRefresh(generation: current, includeNetwork: includeNetwork) }
+        let task = Task { await self.runRefresh(generation: current, includeNetwork: includeNetwork, light: light, auto: auto) }
         refreshTask = task
         return task
     }
 
-    private func runRefresh(generation current: Int, includeNetwork: Bool) async {
-        // 1–2. Identity + config (off the main thread)
-        let loader = ProfileLoader(fileSystem: deps.fileSystem, homeDirectory: deps.paths.home)
-        let root = dataRoot
-        let preferred = selectedGamedir
-        let detector = deps.gameProcessDetector
-        // §73: the tri-state, so a process list that cannot be read never shows the engine as closed.
-        let (profile, processState) = await Task.detached {
-            (loader.load(dataRoot: root, preferredGamedir: preferred), detector.engineProcessState())
-        }.value
-        guard current == generation else { return }
-        gamedirs = profile.gamedirs
-        selectedGamedir = profile.selectedGamedir
-        isGameAppInstalled = deps.gameAppLocator.locate() != nil
-        refreshSteamBrokerState()
-        identity = profile.identity
-        // Unedited drafts follow the new effective value; the user's draft is kept.
-        if nameDraft == config.name { nameDraft = profile.config.name }
-        if modelDraft == config.model { modelDraft = profile.config.model }
-        let gamedirChanged = previewGamedir != profile.selectedGamedir
-        config = profile.config
-        configSources = profile.configSources
-        availableModels = profile.models
-        modelSources = profile.modelSources
-        syncEngineProcessState(processState)
-        loadPreviews(resetting: gamedirChanged)
-        // §73: the macOS identity health check runs next to the network steps (read-only, no network).
-        refreshMacIdentity()
+    private func runRefresh(generation current: Int, includeNetwork: Bool, light: Bool = false, auto: Bool = false) async {
+        // 1–2. Identity + config (off the main thread); the light refresh (§82.3) keeps what is loaded.
+        if !light {
+            let loader = ProfileLoader(fileSystem: deps.fileSystem, homeDirectory: deps.paths.home)
+            let root = dataRoot
+            let preferred = selectedGamedir
+            let detector = deps.gameProcessDetector
+            // §73: the tri-state, so a process list that cannot be read never shows the engine as closed.
+            let (profile, processState) = await Task.detached {
+                (loader.load(dataRoot: root, preferredGamedir: preferred), detector.engineProcessState())
+            }.value
+            guard current == generation else { return }
+            gamedirs = profile.gamedirs
+            selectedGamedir = profile.selectedGamedir
+            isGameAppInstalled = deps.gameAppLocator.locate() != nil
+            refreshSteamBrokerState()
+            identity = profile.identity
+            // Unedited drafts follow the new effective value; the user's draft is kept.
+            if nameDraft == config.name { nameDraft = profile.config.name }
+            if modelDraft == config.model { modelDraft = profile.config.model }
+            let gamedirChanged = previewGamedir != profile.selectedGamedir
+            config = profile.config
+            configSources = profile.configSources
+            availableModels = profile.models
+            modelSources = profile.modelSources
+            syncEngineProcessState(processState)
+            loadPreviews(resetting: gamedirChanged)
+            // §73: the macOS identity health check runs next to the network steps (read-only, no network).
+            refreshMacIdentity()
+        }
 
         if includeNetwork {
             // §20: resolve hostnames first (cached); CIDs and ban checks use the resolved address.
@@ -634,38 +685,48 @@ final class AppModel {
             }
 
             // §13 ban check: in parallel with the other network steps; cancelled together with the refresh.
-            let banRequests = banCheckEnabled
-                ? BanCheckRunner.requests(servers: servers, rawID: try? profile.identity.get().rawID,
-                                          name: profile.config.name, resolutions: hostResolutions,
+            var banRequests = banCheckEnabled
+                ? BanCheckRunner.requests(servers: servers, rawID: try? identity?.get().rawID,
+                                          name: config.name, resolutions: hostResolutions,
                                           knownProtocols: knownProtocols())
                 : []
+            // §82.5 a timer round skips servers known to be offline once and pauses repeat failures; a manual
+            // refresh asks every server.
+            if auto {
+                let chosen = Set(autoRefreshPolicy.selection(for: servers, now: deps.now()))
+                banRequests = banRequests.filter { chosen.contains($0.serverID) }
+            }
             let checker = BanChecker(transport: deps.udpTransport, now: deps.now)
             let scheduler = banScheduler
-            async let banResults = BanCheckRunner.run(banRequests, checker: checker, scheduler: scheduler)
+            let pacing = deps.banPacing
+            async let banResults = BanCheckRunner.run(banRequests, checker: checker, scheduler: scheduler, pacing: pacing)
 
-            // 3. Local IPs
-            let provider = deps.localIPProvider
-            let reporter = deps.interfaceReporter
-            let (lan, interfaces) = await Task.detached { (provider.localAddresses(), reporter.report()) }.value
-            guard current == generation else { return }
-            lanAddresses = lan
-            interfaceReport = interfaces
+            if !light {
+                // 3. Local IPs
+                let provider = deps.localIPProvider
+                let reporter = deps.interfaceReporter
+                let (lan, interfaces) = await Task.detached { (provider.localAddresses(), reporter.report()) }.value
+                guard current == generation else { return }
+                lanAddresses = lan
+                interfaceReport = interfaces
 
-            // 4. Public IP (primary → fallback)
-            let ip: String?
-            do {
-                ip = try await deps.publicIPClient.fetch()
-            } catch is CancellationError {
-                return
-            } catch {
-                ip = nil
+                // 4. Public IP (primary → fallback)
+                let ip: String?
+                do {
+                    ip = try await deps.publicIPClient.fetch()
+                } catch is CancellationError {
+                    return
+                } catch {
+                    ip = nil
+                }
+                guard current == generation else { return }
+                publicIP = ip
             }
-            guard current == generation else { return }
-            publicIP = ip
 
             var bans = await banResults
             guard current == generation else { return }
             let now = deps.now()
+            noteRoundOutcome(requests: banRequests, results: bans, auto: auto, now: now)
 
             // §75.4 a server known as GoldSrc 48 keeps that protocol when this check decided none (time-out, damaged
             // reply): its result carries it, so the CID stays N/A and Join Game keeps `gs` (also after a restart).
@@ -1859,24 +1920,54 @@ final class AppModel {
         return true
     }
 
-    /// Called once by the app (not in tests): starts the 30-minute refresh if the menu bar mode is on.
+    /// Called once by the app (not in tests): starts the refresh timer if the menu bar mode or "Auto refresh" is on.
     func activateBackgroundTasks() {
         backgroundTasksActive = true
         checkAppealReminders()
         // §69.1: the saved ban expiries are planned again at launch (no scheduled local notifications).
         if checkBanExpiryNotifications() == nil { scheduleBanExpiryTimer() }
-        if menuBarEnabled { startMenuBarRefresh() }
+        updateAutoRefreshTimer()
         // §71.2: the launch sync waits a little, so it never competes with the first refresh.
         scheduleSync(delay: SyncDebounce.launchDelay)
     }
 
+    // MARK: §82 automatic refresh
+
+    /// The timer exists only while the app runs and the menu bar mode or "Auto refresh" asks for it. Off → no timer and
+    /// no request. Called again when either switch or the interval changes.
+    func updateAutoRefreshTimer() {
+        stopMenuBarRefresh()
+        guard backgroundTasksActive, menuBarEnabled || autoRefreshServers else { return }
+        startMenuBarRefresh()
+    }
+
     private func startMenuBarRefresh() {
         guard menuBarTask == nil else { return }
+        autoRefreshTimerStarts += 1
         let sleeper = deps.sleeper
+        let token = autoRefreshTimerStarts
         menuBarTask = Task { [weak self] in
+            var justFired = false
             while !Task.isCancelled {
-                guard let delay = self?.runMenuBarTick() else { return }
-                try? await sleeper.sleep(seconds: max(delay, 60))
+                guard let self, let wait = self.autoRefreshWait() else {
+                    // Nothing asks for the timer any more: it is gone (unless a newer one already replaced it).
+                    if let self, self.autoRefreshTimerStarts == token { self.menuBarTask = nil }
+                    return
+                }
+                if wait <= 0 {
+                    if justFired {
+                        // The round did not move the clock (e.g. a data operation runs): look again shortly.
+                        justFired = false
+                        try? await sleeper.sleep(seconds: AutoRefreshBackoff.first)
+                        continue
+                    }
+                    self.fireAutoRefresh()
+                    justFired = true
+                    if let running = self.refreshTask { await running.value }
+                    continue
+                }
+                justFired = false
+                try? await sleeper.sleep(seconds: wait)
             }
         }
     }
@@ -1886,19 +1977,101 @@ final class AppModel {
         menuBarTask = nil
     }
 
-    /// One tick of the menu bar timer: refreshes if 30 minutes have passed since the last check. Returns the
-    /// seconds until the next tick, `nil` when the menu bar mode is off (the timer stops).
+    /// Seconds between two rounds now: the chosen interval, or the growing wait after failed rounds (§82.4).
+    var autoRefreshSeconds: TimeInterval {
+        AutoRefreshBackoff.delay(consecutiveFailures: autoRefreshFailures).map { min($0, AutoRefreshSchedule.interval(minutes: refreshIntervalMinutes)) }
+            ?? AutoRefreshSchedule.interval(minutes: refreshIntervalMinutes)
+    }
+
+    /// Seconds until the next round (`0` = due), `nil` when nothing asks for the timer. Reads the record again, so a
+    /// change made by `playeridentityctl servers auto-refresh` takes effect at the next round.
+    private func autoRefreshWait() -> TimeInterval? {
+        reloadAutoRefreshSettingsFromRecord()
+        guard menuBarEnabled || autoRefreshServers else { return nil }
+        let wait = AutoRefreshSchedule.delay(lastRefresh: lastChecked, now: deps.now(), enabled: true, seconds: autoRefreshSeconds)
+        if let wait, wait > 0 { checkAppealReminders() }
+        return wait
+    }
+
+    /// One round of the timer: the light refresh with the §82.5 etiquette (the refresh checks the reminders itself).
+    private func fireAutoRefresh() {
+        guard !isRefreshing else { return }
+        startRefresh(includeNetwork: true, light: identity != nil && lastChecked != nil, auto: true)
+    }
+
+    /// One tick of the timer (also called by tests): refreshes if the interval has passed. Returns the seconds until the
+    /// next tick, `nil` when the timer is not wanted (menu bar mode and "Auto refresh" both off).
     @discardableResult
     func runMenuBarTick() -> TimeInterval? {
-        guard let delay = MenuBarRefreshSchedule.delay(lastRefresh: lastChecked, now: deps.now(), enabled: menuBarEnabled) else {
-            return nil
+        guard let wait = autoRefreshWait() else { return nil }
+        guard wait <= 0 else { return wait }
+        fireAutoRefresh()
+        return autoRefreshSeconds
+    }
+
+    /// §82.4 after waking from sleep: if a round is due there is exactly one (a refresh in progress or a recent wake
+    /// never starts another).
+    func systemDidWake() {
+        guard let wait = autoRefreshWait(), wait <= 0, !isRefreshing else { return }
+        if let last = lastWakeRefresh, deps.now().timeIntervalSince(last) < 30 { return }
+        lastWakeRefresh = deps.now()
+        fireAutoRefresh()
+    }
+
+    private func observeSystemWake() {
+        guard deps.observesSystemWake, wakeObserver == nil else { return }
+        wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.systemDidWake() }
         }
-        guard delay <= 0 else {
-            checkAppealReminders()
-            return delay
+    }
+
+    /// Judges a finished round: answers clear a server's failures, silence counts (three in a row pause a server for
+    /// 15 minutes), and a timer round without any answer lengthens the wait (30 s → 60 → 120 … 10 min).
+    private func noteRoundOutcome(requests: [BanCheckRequest], results: [UUID: BanCheck], auto: Bool, now: Date) {
+        var answered = false
+        for request in requests {
+            guard let check = results[request.serverID] else { continue }   // throttled: no information
+            let alive = check.status != .unreachable
+            answered = answered || alive
+            if auto || alive { autoRefreshPolicy.record(id: request.serverID, answered: alive, now: now) }
         }
-        if !isRefreshing { refresh() }   // the refresh checks the reminders when it finishes
-        return MenuBarRefreshSchedule.interval
+        guard !results.isEmpty else { return }
+        if answered {
+            autoRefreshFailures = 0
+        } else if auto {
+            autoRefreshFailures += 1
+        }
+    }
+
+    /// Writes both settings into the saved record (the rest unchanged) and into the preferences (used while there is
+    /// no record).
+    private func persistAutoRefreshSettings() {
+        deps.defaults.set(autoRefreshServers, forKey: "autoRefreshServers")
+        deps.defaults.set(refreshIntervalMinutes, forKey: "refreshIntervalMinutes")
+        guard var saved = snapshotState.snapshot else { return }
+        guard saved.autoRefreshServers != autoRefreshServers || saved.refreshIntervalMinutes != refreshIntervalMinutes else { return }
+        saved.autoRefreshServers = autoRefreshServers
+        saved.refreshIntervalMinutes = refreshIntervalMinutes
+        do {
+            try deps.snapshotStore.save(saved)
+            snapshotState = .loaded(saved)
+        } catch {
+            logError(.metrics, "autoRefreshSettings: \(error.localizedDescription)")
+        }
+    }
+
+    /// The record is the home of the settings: a value another process wrote there (the CLI) is taken over.
+    private func reloadAutoRefreshSettingsFromRecord() {
+        guard let saved = deps.snapshotStore.load().snapshot else { return }
+        let enabled = saved.autoRefreshServers ?? autoRefreshServers
+        let minutes = AutoRefreshSchedule.normalized(saved.refreshIntervalMinutes ?? refreshIntervalMinutes)
+        guard enabled != autoRefreshServers || minutes != refreshIntervalMinutes else { return }
+        applyingAutoRefreshRecord = true
+        autoRefreshServers = enabled
+        refreshIntervalMinutes = minutes
+        applyingAutoRefreshRecord = false
+        updateAutoRefreshTimer()
     }
 
     var isLoginItemAvailable: Bool { deps.loginItem != nil }
@@ -3052,6 +3225,8 @@ final class AppModel {
         snapshot.profiles = profileList.profiles
         snapshot.activeProfileID = profileList.activeID
         snapshot.banExpiryWatch = banExpiryWatches.isEmpty ? nil : banExpiryWatches
+        snapshot.autoRefreshServers = autoRefreshServers
+        snapshot.refreshIntervalMinutes = refreshIntervalMinutes
         do {
             try deps.snapshotStore.save(snapshot)
         } catch {

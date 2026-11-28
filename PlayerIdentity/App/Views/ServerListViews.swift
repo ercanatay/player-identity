@@ -103,7 +103,7 @@ struct ServersCard: View {
     @State private var showsFilters = false
     @State private var collapsed: Set<String> = []
     /// §80 country column sort (`nil` = list order).
-    @State private var countrySort: Bool?
+    @State private var sort: ServerSort?
     @State private var copiedKey: String?
     /// Width of the table; below `Metrics.Column.compactTable` the map · players · ping column folds into the tooltip.
     @State private var tableWidth: CGFloat = 900
@@ -391,21 +391,16 @@ struct ServersCard: View {
 
     // MARK: Table
 
-    /// §80 none → ascending → descending → none.
-    static func nextCountrySort(_ current: Bool?) -> Bool? {
-        switch current {
-        case nil: return true
-        case true?: return false
-        case false?: return nil
-        }
-    }
+    /// §82.9 map · players · ping (and the country) need room: below this width all of them fold into the server
+    /// tooltip.
+    static func showsInfoColumns(tableWidth: CGFloat) -> Bool { tableWidth >= Metrics.Column.compactTable }
 
     private var displaySections: [ServerSection] {
         let sections = model.serverSections(filter: model.serverFilter).compactMap { section -> ServerSection? in
             let rows = section.servers.filter(matchesOptions)
             guard !rows.isEmpty else { return nil }
             return ServerSection(group: section.group,
-                                 servers: countrySort.map { ServerCountryDisplay.sorted(rows, ascending: $0) } ?? rows)
+                                 servers: ServerListSorting.sorted(rows, by: sort))
         }
         guard options.groupBySection, !model.serverGroups.isEmpty else {
             let all = sections.flatMap(\.servers)
@@ -427,9 +422,9 @@ struct ServersCard: View {
 
     private var table: some View {
         let sections = displaySections
-        let showsInfo = tableWidth >= Metrics.Column.compactTable
+        let showsInfo = Self.showsInfoColumns(tableWidth: tableWidth)
         return VStack(spacing: 0) {
-            ServerTableHeader(showsInfo: showsInfo, countrySort: countrySort) { countrySort = Self.nextCountrySort(countrySort) }
+            ServerTableHeader(showsInfo: showsInfo, sort: sort) { key in sort = ServerListSorting.next(sort, tapping: key) }
             if sections.isEmpty {
                 VStack(spacing: Space.s2) {
                     Text(L10n.text(.serversFilterEmpty)).foregroundStyle(Palette.text2)
@@ -551,37 +546,26 @@ struct ServersCard: View {
 /// Column header row (28 pt, 11 semibold secondary, sentence case).
 private struct ServerTableHeader: View {
     var showsInfo = true
-    /// §80 `nil` = the list order; `true` / `false` = ascending / descending by country code.
-    var countrySort: Bool?
-    var toggleCountrySort: () -> Void = {}
+    /// §80/§82.9 the active sort (`nil` = the list order) and a click on a sortable header.
+    var sort: ServerSort?
+    var toggleSort: (ServerSortKey) -> Void = { _ in }
 
     var body: some View {
         HStack(spacing: Metrics.Column.gap) {
             Color.clear.frame(width: Metrics.Column.marks)
             Text(L10n.text(.banMatrixServer)).frame(maxWidth: .infinity, alignment: .leading)
             if showsInfo {
-                Button(action: toggleCountrySort) {
-                    HStack(spacing: 2) {
-                        Text(L10n.text(.serversColumnCountry))
-                        if let countrySort {
-                            Image(systemName: countrySort ? "chevron.up" : "chevron.down")
-                                .font(.system(size: 8, weight: .bold))
-                                .accessibilityHidden(true)
-                        }
-                    }
-                }
-                .buttonStyle(.plain)
-                .help(L10n.text(.serversColumnCountryHelp))
-                .accessibilityIdentifier("countrySort")
-                .frame(width: Metrics.Column.country, alignment: .leading)
+                sortHeader(.country, title: L10n.text(.serversColumnCountry), help: L10n.text(.serversColumnCountryHelp),
+                           identifier: "countrySort", width: Metrics.Column.country)
             }
             Text(L10n.text(.serversColumnCID)).frame(width: Metrics.Column.cid, alignment: .leading)
             if showsInfo {
-                Text(L10n.text(.serversColumnInfo))
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .help(L10n.text(.serversColumnInfo))
-                    .frame(width: Metrics.Column.info, alignment: .leading)
+                sortHeader(.map, title: L10n.text(.serversColumnMap), help: L10n.text(.serversColumnMapHelp),
+                           identifier: "mapSort", width: Metrics.Column.map)
+                sortHeader(.players, title: L10n.text(.serversColumnPlayers), help: L10n.text(.serversColumnPlayersHelp),
+                           identifier: "playersSort", width: Metrics.Column.players)
+                sortHeader(.ping, title: L10n.text(.serversColumnPing), help: L10n.text(.serversColumnPingHelp),
+                           identifier: "pingSort", width: Metrics.Column.ping)
             }
             Text(L10n.text(.serversColumnBan)).frame(width: Metrics.Column.ban, alignment: .leading)
             Color.clear.frame(width: Metrics.Column.menu)
@@ -592,8 +576,31 @@ private struct ServerTableHeader: View {
         .padding(.horizontal, Space.s2)
         .frame(height: Metrics.groupHeader)
         .overlay(alignment: .bottom) { ThemedDivider() }
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .contain)
         .accessibilityAddTraits(.isHeader)
+    }
+
+    /// A header that sorts on click: a chevron shows the active direction; one sort is active at a time.
+    private func sortHeader(_ key: ServerSortKey, title: String, help: String, identifier: String,
+                            width: CGFloat) -> some View {
+        let active = sort?.key == key ? sort : nil
+        let state = active.map { $0.ascending ? L10n.text(.serversSortAscending) : L10n.text(.serversSortDescending) }
+        return Button { toggleSort(key) } label: {
+            HStack(spacing: 2) {
+                Text(title).lineLimit(1)
+                if let active {
+                    Image(systemName: active.ascending ? "chevron.up" : "chevron.down")
+                        .font(.system(size: 8, weight: .bold))
+                        .accessibilityHidden(true)
+                }
+            }
+        }
+        .buttonStyle(.plain)
+        .help(help)
+        .accessibilityLabel(state.map { title + ", " + $0 } ?? title)
+        .accessibilityHint(help)
+        .accessibilityIdentifier(identifier)
+        .frame(width: width, alignment: .leading)
     }
 }
 
@@ -664,7 +671,9 @@ struct ServerRowView: View {
             }
             cidCell.frame(width: Metrics.Column.cid, alignment: .leading)
             if showsInfo {
-                infoCell.frame(width: Metrics.Column.info, alignment: .leading)
+                mapCell.frame(width: Metrics.Column.map, alignment: .leading)
+                playersCell.frame(width: Metrics.Column.players, alignment: .leading)
+                pingCell.frame(width: Metrics.Column.ping, alignment: .leading)
             }
             banCell.frame(width: Metrics.Column.ban, alignment: .leading)
             rowMenu.frame(width: Metrics.Column.menu)
@@ -864,30 +873,48 @@ struct ServerRowView: View {
         cid.count > 20 ? String(cid.prefix(8)) + "…" + String(cid.suffix(8)) : cid
     }
 
-    /// Map and `players · ping`; unknown parts are "—".
-    private var infoText: (map: String, meta: String) {
+    /// §82.9 the three cell texts of a row: map `de_dust2`, players `9/32`, ping `14 ms`; `—` when unknown.
+    static func cellTexts(_ entry: ServerEntry) -> (map: String, players: String, ping: String) {
         let info = entry.banCheck?.info
         let players = info?.players.map { players in info?.maxPlayers.map { "\(players)/\($0)" } ?? String(players) }
         let ping = info?.pingMillis.map { L10n.format(.serverInfoPing, String($0)) }
-        return (info?.map ?? "—", (players ?? "—") + " · " + (ping ?? "—"))
+        return (info?.map ?? "—", players ?? "—", ping ?? "—")
     }
 
-    private var infoCell: some View {
-        let text = infoText
-        return VStack(alignment: .leading, spacing: 2) {
-            Text(verbatim: text.map)
-                .font(TypeScale.mono)
-                .lineLimit(1)
-                .truncationMode(.tail)
-                .help(text.map)
-            Text(verbatim: text.meta)
-                .font(TypeScale.callout)
-                .foregroundStyle(Palette.text2)
-                .monospacedDigit()
-                .lineLimit(1)
-        }
-        .accessibilityElement(children: .combine)
-        .accessibilityIdentifier("serverInfo")
+    private var playersText: String { Self.cellTexts(entry).players }
+    private var pingText: String { Self.cellTexts(entry).ping }
+
+    /// Map and `players · ping` (the tooltip of a narrow window); unknown parts are "—".
+    private var infoText: (map: String, meta: String) {
+        (Self.cellTexts(entry).map, playersText + " · " + pingText)
+    }
+
+    /// §82.9 map `de_dust2`, players `9/32`, ping `14 ms`; `—` when unknown.
+    private var mapCell: some View {
+        Text(verbatim: infoText.map)
+            .font(TypeScale.mono)
+            .lineLimit(1)
+            .truncationMode(.tail)
+            .help(infoText.map)
+            .accessibilityIdentifier("serverMap")
+    }
+
+    private var playersCell: some View {
+        Text(verbatim: playersText)
+            .font(TypeScale.callout)
+            .foregroundStyle(Palette.text2)
+            .monospacedDigit()
+            .lineLimit(1)
+            .accessibilityIdentifier("serverPlayers")
+    }
+
+    private var pingCell: some View {
+        Text(verbatim: pingText)
+            .font(TypeScale.callout)
+            .foregroundStyle(Palette.text2)
+            .monospacedDigit()
+            .lineLimit(1)
+            .accessibilityIdentifier("serverPing")
     }
 
     private var banCell: some View {

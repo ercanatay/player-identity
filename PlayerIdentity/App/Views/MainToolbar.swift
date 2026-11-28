@@ -38,7 +38,7 @@ struct RefreshToolbarButton: View {
 
     var body: some View {
         Button {
-            model.refresh()
+            model.refreshLight()
         } label: {
             Label(L10n.text(.actionRefresh), systemImage: "arrow.clockwise")
         }
@@ -115,8 +115,14 @@ struct ToolbarStatusView: View {
     private var hasReasons: Bool { !(model.report?.reasons.isEmpty ?? true) }
 
     private func status(_ layout: ToolbarStatusLayout) -> some View {
-        let text = ToolbarStatusText(model: model)
-        return HStack(spacing: Space.s2) {
+        // The relative time is redrawn every 30 seconds.
+        TimelineView(.periodic(from: .now, by: 30)) { _ in
+            statusContent(layout, text: ToolbarStatusText(model: model))
+        }
+    }
+
+    private func statusContent(_ layout: ToolbarStatusLayout, text: ToolbarStatusText) -> some View {
+        HStack(spacing: Space.s2) {
             Group {
                 if model.isRefreshing {
                     ProgressView().controlSize(.small)
@@ -211,7 +217,9 @@ struct ToolbarStatusText {
         case 1: detail = reasons[0].message
         default: detail = L10n.format(.toolbarMoreReasons, reasons[0].message, String(reasons.count - 1))
         }
-        lastCheck = L10n.format(.topbarLastCheck, TimeText.format(model.lastChecked))
+        // §82.2 "Last updated: 2 min ago"; "Updating…" while a refresh runs.
+        lastCheck = model.isRefreshing ? L10n.text(.topbarUpdating)
+            : L10n.format(.topbarLastUpdated, TimeText.relative(model.lastChecked, now: model.now))
     }
 
     /// Full sentence for the tooltip.

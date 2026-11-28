@@ -96,18 +96,18 @@ final class InterfaceV2Tests: XCTestCase {
         XCTAssertFalse(TerminationPolicy.quitsAfterLastWindowClosed(menuBarEnabled: true))
         XCTAssertEqual(model.menuBarPresentation.tint, .neutral)
 
-        XCTAssertEqual(model.runMenuBarTick(), MenuBarRefreshSchedule.interval)   // never checked → refresh now
+        XCTAssertEqual(model.runMenuBarTick(), AutoRefreshSchedule.interval(minutes: 15))   // never checked → refresh now (the §82 interval)
         XCTAssertTrue(model.isRefreshing)
         await model.waitForRefresh()
         XCTAssertNotNil(model.lastChecked)
         XCTAssertNotNil(model.report)
         XCTAssertEqual(model.menuBarPresentation, MenuBarPresentation.make(overall: model.report?.overall))
 
-        env.clock.advance(600)
-        XCTAssertEqual(try XCTUnwrap(model.runMenuBarTick()), 1200, accuracy: 1)  // 20 min left, no refresh
+        env.clock.advance(300)
+        XCTAssertEqual(try XCTUnwrap(model.runMenuBarTick()), 600, accuracy: 1)   // 10 min left of 15, no refresh
         XCTAssertFalse(model.isRefreshing)
-        env.clock.advance(1200)
-        XCTAssertEqual(model.runMenuBarTick(), MenuBarRefreshSchedule.interval)
+        env.clock.advance(600)
+        XCTAssertEqual(model.runMenuBarTick(), AutoRefreshSchedule.interval(minutes: 15))
         XCTAssertTrue(model.isRefreshing)
         await model.waitForRefresh()
 
