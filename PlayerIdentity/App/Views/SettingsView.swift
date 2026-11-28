@@ -88,6 +88,9 @@ struct GeneralSettingsView: View {
                 .accessibilityIdentifier("settingsRefreshInterval")
             }
             SettingsDivider()
+            SettingsSwitchRow(title: L10n.text(.settingsHoverPreviews), caption: L10n.text(.settingsHoverPreviewsCaption),
+                              isOn: $model.hoverPreviewsEnabled, identifier: "settingsHoverPreviews")
+            SettingsDivider()
             HStack {
                 Button(L10n.text(.settingsRefreshNow)) { model.refreshLight() }
                     .disabled(model.isRefreshing)

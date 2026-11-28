@@ -352,7 +352,7 @@
 "server.form.groupNew" = "Grup nou…";
 "server.form.groupName" = "Nume grup nou";
 "server.details" = "Note și contestație…";
-"server.details.title" = "%@ · Note și contestație";
+"server.details.title" = "%@ · Detalii server";
 "notes.title" = "Note";
 "notes.count" = "%@ / 2000";
 "notes.tooLong" = "O notă poate avea cel mult 2000 de caractere.";
@@ -1410,3 +1410,9 @@
 "servers.column.pingHelp" = "Sortează după ping";
 "servers.sort.ascending" = "sortat crescător";
 "servers.sort.descending" = "sortat descrescător";
+"server.detailsMenu" = "Detalii server";
+"settings.hoverPreviews" = "Previzualizări la plasare cursor";
+"settings.hoverPreviewsCaption" = "Așează cursorul pe o hartă sau pe un nume de server timp de o secundă pentru a previzualiza. Aceleași informații sunt disponibile în detaliile serverului.";
+"hover.noInfo" = "Nu există informații GameTracker";
+"hover.openOnGameTracker" = "Deschide pe GameTracker";
+"servers.column.mapImage" = "Imagine hartă";

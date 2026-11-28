@@ -433,7 +433,7 @@ KEYS = [
 
     # v2.0: notes and appeal tracking (§32)
     ("serverDetails", "server.details", "Notlar ve itiraz…", "Notes and Appeal…"),
-    ("serverDetailsTitle", "server.details.title", "%@ · Notlar ve itiraz", "%@ · Notes and appeal"),
+    ("serverDetailsTitle", "server.details.title", "%@ · Sunucu ayrıntıları", "%@ · Server details"),
     ("notesTitle", "notes.title", "Notlar", "Notes"),
     ("notesCount", "notes.count", "%@ / 2000", "%@ / 2000"),
     ("notesTooLong", "notes.tooLong", "Not en fazla 2000 karakter olabilir.", "A note can have at most 2000 characters."),
@@ -1530,6 +1530,12 @@ KEYS = [
     ("serversColumnPingHelp", "servers.column.pingHelp", "Pinge göre sırala", "Sort by ping"),
     ("serversSortAscending", "servers.sort.ascending", "artan sıralı", "sorted ascending"),
     ("serversSortDescending", "servers.sort.descending", "azalan sıralı", "sorted descending"),
+    ("serverDetailsMenu", "server.detailsMenu", "Sunucu ayrıntıları", "Server details"),
+    ("settingsHoverPreviews", "settings.hoverPreviews", "Hover önizlemeleri", "Hover previews"),
+    ("settingsHoverPreviewsCaption", "settings.hoverPreviewsCaption", "İmleci bir saniye bir haritanın veya sunucu adının üzerinde tutunca önizleme açılır. Aynı bilgi sunucu ayrıntılarında da var.", "Rest the pointer on a map or a server name for a second to preview it. The same information is in the server details."),
+    ("hoverNoInfo", "hover.noInfo", "GameTracker bilgisi yok", "No GameTracker information"),
+    ("hoverOpenOnGameTracker", "hover.openOnGameTracker", "GameTracker’da aç", "Open on GameTracker"),
+    ("serversColumnMapImage", "servers.column.mapImage", "Harita resmi", "Map image"),
 ]
 
 # InfoPlist.strings of every language: the Turkish product name for `tr`, the English one everywhere else.

@@ -352,7 +352,7 @@
 "server.form.groupNew" = "Nuovo gruppo…";
 "server.form.groupName" = "Nome nuovo gruppo";
 "server.details" = "Note e ricorso…";
-"server.details.title" = "%@ · Note e ricorso";
+"server.details.title" = "%@ · Dettagli server";
 "notes.title" = "Note";
 "notes.count" = "%@ / 2000";
 "notes.tooLong" = "Una nota può contenere al massimo 2000 caratteri.";
@@ -1410,3 +1410,9 @@
 "servers.column.pingHelp" = "Ordina per ping";
 "servers.sort.ascending" = "ordinato in modo crescente";
 "servers.sort.descending" = "ordinato in modo decrescente";
+"server.detailsMenu" = "Dettagli server";
+"settings.hoverPreviews" = "Anteprime al passaggio del mouse";
+"settings.hoverPreviewsCaption" = "Posiziona il puntatore su una mappa o sul nome di un server per un secondo per visualizzarne l'anteprima. Le stesse informazioni sono disponibili nei dettagli del server.";
+"hover.noInfo" = "Nessuna informazione GameTracker";
+"hover.openOnGameTracker" = "Apri su GameTracker";
+"servers.column.mapImage" = "Immagine della mappa";

@@ -352,7 +352,7 @@
 "server.form.groupNew" = "新建分组…";
 "server.form.groupName" = "新分组名称";
 "server.details" = "备注与申诉…";
-"server.details.title" = "%@ · 备注与申诉";
+"server.details.title" = "%@ · 服务器详情";
 "notes.title" = "备注";
 "notes.count" = "%@ / 2000";
 "notes.tooLong" = "备注最多可包含 2000 个字符。";
@@ -1410,3 +1410,9 @@
 "servers.column.pingHelp" = "按延迟排序";
 "servers.sort.ascending" = "升序排列";
 "servers.sort.descending" = "降序排列";
+"server.detailsMenu" = "服务器详情";
+"settings.hoverPreviews" = "悬停预览";
+"settings.hoverPreviewsCaption" = "将指针在地图或服务器名称上停留片刻即可预览。相同信息也可在服务器详情中查看。";
+"hover.noInfo" = "没有 GameTracker 信息";
+"hover.openOnGameTracker" = "在 GameTracker 上打开";
+"servers.column.mapImage" = "地图图片";

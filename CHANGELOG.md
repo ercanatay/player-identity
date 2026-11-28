@@ -5,6 +5,22 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.30.0] - 2026-11-28
+
+### Added
+- **Hover previews** (spec §84): rest the pointer on a **map** (name or thumbnail) for one second to see the map image at 2× (320×240, smooth) with its name, or on a **server name** to see its **GameTracker card** (rank and percentile, last scan, players, bots, monthly average, Server Manager with **Copy**, clan, country, "Open on GameTracker"; without data a note and **Refresh**). The card stays while the pointer is inside it and closes when it leaves; a map preview closes at once (150 ms fade, none with Reduce Motion). Only one preview exists; a row alone never opens a card; leaving before the second cancels. Escape, a click or scroll outside, a menu or sheet, a closing window and an inactive app close it. The panel is a non-activating floating panel (never takes focus), sits 8 pt right of and below the pointer, never under it and never off the screen, and is hidden from VoiceOver (the same information is in the server details: Return).
+- **Map thumbnail** (34×24, 4 pt corners) in its own **Image** column right of the map (spec §84.8; the column order is Server · Country · CID · Map · Image · Players · Ping · Ban status; the header is a photo symbol labelled "Map image" and does not sort; resting on the map name or the thumbnail opens the big preview, a click on the thumbnail opens the details; narrow windows hide the Image column together with the map and the fold threshold rose to 912 pt): the image of the map the server plays now (game folder from GameTracker, live A2S map name), loaded lazily and cached per image; a generic map symbol while loading or without an image (no banner there); a click opens the server details. 
+- **Settings › General › Server List › Hover previews** (on by default). Off: no hover panel ever opens.
+- 5 new localization keys (`settings.hoverPreviews*`, `hover.noInfo`, `hover.openOnGameTracker`, `servers.column.mapImage`).
+
+## [2.29.1] - 2026-11-28
+
+### Fixed
+- **Details menu label** (spec §83): the row menu and the ⋯ menu entry that opens the server details read "Notes and Appeal…" (the wrong string). It now reads **Server details** (TR *Sunucu ayrıntıları*). The details window title (`server.details.title`) says "Server details" as well, and "Notes and Appeal…" stays only for the notes and appeal content.
+- **Return in the server list**: with no selected row it selects the first visible row and opens its details; with no visible row it moves to the search field.
+- **Map image**: when GameTracker has no map image (404 or `nomap`) the details panel shows the server banner (`banner_560x95.png`); if that cannot be loaded either, the placeholder stays. Images load only in the details panel, are cached in memory per server (Refresh loads them again) and a click opens the GameTracker page.
+- 1 new localization key (`server.detailsMenu`); `server.details.title` reworded.
+
 ## [2.29.0] - 2026-11-28
 
 ### Added

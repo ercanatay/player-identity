@@ -352,7 +352,7 @@
 "server.form.groupNew" = "Новая группа…";
 "server.form.groupName" = "Название новой группы";
 "server.details" = "Заметки и апелляция…";
-"server.details.title" = "%@ · Заметки и апелляция";
+"server.details.title" = "%@ · Сведения о сервере";
 "notes.title" = "Заметки";
 "notes.count" = "%@ / 2000";
 "notes.tooLong" = "Заметка может содержать не более 2000 символов.";
@@ -1410,3 +1410,9 @@
 "servers.column.pingHelp" = "Сортировать по пингу";
 "servers.sort.ascending" = "сортировка по возрастанию";
 "servers.sort.descending" = "сортировка по убыванию";
+"server.detailsMenu" = "Сведения о сервере";
+"settings.hoverPreviews" = "Предпросмотр при наведении";
+"settings.hoverPreviewsCaption" = "Задержите указатель на карте или на названии сервера на секунду, чтобы увидеть предпросмотр. Те же сведения доступны в разделе «Сведения о сервере».";
+"hover.noInfo" = "Нет информации из GameTracker";
+"hover.openOnGameTracker" = "Открыть в GameTracker";
+"servers.column.mapImage" = "Изображение карты";

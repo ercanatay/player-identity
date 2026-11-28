@@ -33,6 +33,8 @@ enum ServerTableKeyOutcome: Equatable, Sendable {
     case focusSearch
     case select(UUID)
     case open(UUID)
+    /// §83.2 Return without a (visible) selection: the first visible row is selected and its details open.
+    case selectAndOpen(UUID)
     case clearSelection
     /// Not handled: the key goes on to the system (e.g. Escape closing a sheet, arrows scrolling).
     case ignored
@@ -73,8 +75,9 @@ enum MainWindowKeyboard {
         case .selectLast:
             return rows.last.map(ServerTableKeyOutcome.select) ?? .ignored
         case .openSelected:
-            guard let index else { return .ignored }
-            return .open(rows[index])
+            if let index { return .open(rows[index]) }
+            // §83.2 nothing selected: the first visible row; no visible row → the search field.
+            return rows.first.map(ServerTableKeyOutcome.selectAndOpen) ?? .focusSearch
         case .clearSelection:
             return index == nil ? .ignored : .clearSelection
         }

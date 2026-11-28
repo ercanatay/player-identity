@@ -352,7 +352,7 @@
 "server.form.groupNew" = "새 그룹…";
 "server.form.groupName" = "새 그룹 이름";
 "server.details" = "메모 및 이의 제기…";
-"server.details.title" = "%@ · 메모 및 이의 제기";
+"server.details.title" = "%@ · 서버 세부 정보";
 "notes.title" = "메모";
 "notes.count" = "%@ / 2000";
 "notes.tooLong" = "메모는 최대 2000자까지 작성할 수 있습니다.";
@@ -1410,3 +1410,9 @@
 "servers.column.pingHelp" = "핑 기준 정렬";
 "servers.sort.ascending" = "오름차순 정렬됨";
 "servers.sort.descending" = "내림차순 정렬됨";
+"server.detailsMenu" = "서버 세부 정보";
+"settings.hoverPreviews" = "마우스 오버 미리보기";
+"settings.hoverPreviewsCaption" = "지도나 서버 이름 위에 잠시 포인터를 올려 두면 미리 볼 수 있습니다. 같은 정보는 서버 세부 정보에도 있습니다.";
+"hover.noInfo" = "GameTracker 정보 없음";
+"hover.openOnGameTracker" = "GameTracker에서 열기";
+"servers.column.mapImage" = "지도 이미지";

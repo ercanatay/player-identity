@@ -352,7 +352,7 @@
 "server.form.groupNew" = "Yeni qrup…";
 "server.form.groupName" = "Yeni qrup adı";
 "server.details" = "Qeydlər və itiraz…";
-"server.details.title" = "%@ · Qeydlər və itiraz";
+"server.details.title" = "%@ · Server məlumatları";
 "notes.title" = "Qeydlər";
 "notes.count" = "%@ / 2000";
 "notes.tooLong" = "Qeyd ən çox 2000 simvol ola bilər.";
@@ -1410,3 +1410,9 @@
 "servers.column.pingHelp" = "Gecikməyə görə çeşidlə";
 "servers.sort.ascending" = "artan sıra ilə çeşidlənib";
 "servers.sort.descending" = "azalan sıra ilə çeşidlənib";
+"server.detailsMenu" = "Server məlumatları";
+"settings.hoverPreviews" = "Üzərinə gəlmə önizləmələri";
+"settings.hoverPreviewsCaption" = "Önizləmə üçün göstəricini xəritənin və ya server adının üzərində bir saniyə saxlayın.";
+"hover.noInfo" = "GameTracker məlumatı yoxdur";
+"hover.openOnGameTracker" = "GameTracker-də aç";
+"servers.column.mapImage" = "Xəritə şəkli";

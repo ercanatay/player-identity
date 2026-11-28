@@ -352,7 +352,7 @@
 "server.form.groupNew" = "Nová skupina…";
 "server.form.groupName" = "Název nové skupiny";
 "server.details" = "Poznámky a odvolání…";
-"server.details.title" = "%@ · Poznámky a odvolání";
+"server.details.title" = "%@ · Podrobnosti serveru";
 "notes.title" = "Poznámky";
 "notes.count" = "%@ / 2000";
 "notes.tooLong" = "Poznámka může mít nanejvýš 2000 znaků.";
@@ -1410,3 +1410,9 @@
 "servers.column.pingHelp" = "Řadit podle pingu";
 "servers.sort.ascending" = "seřazeno vzestupně";
 "servers.sort.descending" = "seřazeno sestupně";
+"server.detailsMenu" = "Podrobnosti o serveru";
+"settings.hoverPreviews" = "Náhledy při najetí";
+"settings.hoverPreviewsCaption" = "Zastavte ukazatel na mapě nebo na názvu serveru na chvíli, abyste si je zobrazili. Stejné informace jsou v podrobnostech serveru.";
+"hover.noInfo" = "Žádné informace z GameTrackeru";
+"hover.openOnGameTracker" = "Otevřít na GameTrackeru";
+"servers.column.mapImage" = "Obrázek mapy";

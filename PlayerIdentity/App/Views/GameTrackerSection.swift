@@ -5,6 +5,8 @@ struct GameTrackerSection: View {
     @Bindable var model: AppModel
     let serverID: UUID
     @State private var copied = false
+    @State private var image: GameTrackerImage?
+    @State private var imageReload = 0
 
     private var entry: ServerEntry? { model.servers.first { $0.id == serverID } }
 
@@ -15,6 +17,10 @@ struct GameTrackerSection: View {
                 Spacer()
                 if model.gameTrackerLoading.contains(serverID) { ProgressView().controlSize(.small) }
                 Button {
+                    Task {
+                        await model.forgetGameTrackerImage(for: serverID)
+                        imageReload += 1
+                    }
                     model.lookupGameTracker(for: serverID, force: true)
                 } label: {
                     Label(L10n.text(.actionRefresh), systemImage: "arrow.clockwise")
@@ -101,20 +107,34 @@ struct GameTrackerSection: View {
         return formatter.localizedString(for: date, relativeTo: model.now)
     }
 
-    /// 160×120, loaded only when the panel shows it; a placeholder while loading, on `nomap` and on failure.
+    /// 160×120 map image; without one (404 / `nomap`) the server banner; else the placeholder. Loaded only while the
+    /// panel is open (lazy) and cached per server; a click opens the GameTracker page.
     private func mapImage(_ info: GameTrackerInfo) -> some View {
-        let url = info.mapImageURL ?? GameTrackerInfo.mapImageURL(map: entry?.banCheck?.info?.map)
-        return Group {
-            if let url {
-                AsyncImage(url: url) { phase in
-                    if let image = phase.image { image.resizable().scaledToFit() } else { placeholder }
-                }
-            } else {
-                placeholder
+        Group {
+            switch image {
+            case .map(let data)?:
+                picture(data).frame(width: 160, height: 120)
+            case .banner(let data)?:
+                picture(data).frame(width: 240)
+            case nil:
+                placeholder.frame(width: 160, height: 120)
             }
         }
-        .frame(width: 160, height: 120)
+        .contentShape(Rectangle())
+        .onTapGesture { NSWorkspace.shared.open(info.pageURL) }
+        .task(id: "\(info.mapImageURL?.absoluteString ?? "")|\(imageReload)") {
+            image = await model.gameTrackerImage(for: serverID)
+        }
         .accessibilityHidden(true)
+    }
+
+    @ViewBuilder
+    private func picture(_ data: Data) -> some View {
+        if let picture = NSImage(data: data) {
+            Image(nsImage: picture).resizable().scaledToFit()
+        } else {
+            placeholder
+        }
     }
 
     private var placeholder: some View {

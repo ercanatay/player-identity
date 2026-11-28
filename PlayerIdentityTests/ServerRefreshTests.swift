@@ -89,7 +89,7 @@ final class ServerRefreshTests: XCTestCase {
         // Narrow window: the three columns (and the country) fold into the tooltip.
         XCTAssertFalse(ServersCard.showsInfoColumns(tableWidth: Metrics.Column.compactTable - 1))
         XCTAssertTrue(ServersCard.showsInfoColumns(tableWidth: Metrics.Column.compactTable))
-        let columns = Metrics.Column.map + Metrics.Column.players + Metrics.Column.ping + Metrics.Column.country
+        let columns = Metrics.Column.map + Metrics.Column.image + Metrics.Column.players + Metrics.Column.ping + Metrics.Column.country
         XCTAssertLessThan(columns, Metrics.Column.compactTable / 2)
     }
 

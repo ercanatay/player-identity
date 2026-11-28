@@ -1412,4 +1412,10 @@ enum L10nKey: String, CaseIterable, Sendable {
     case serversColumnPingHelp = "servers.column.pingHelp"
     case serversSortAscending = "servers.sort.ascending"
     case serversSortDescending = "servers.sort.descending"
+    case serverDetailsMenu = "server.detailsMenu"
+    case settingsHoverPreviews = "settings.hoverPreviews"
+    case settingsHoverPreviewsCaption = "settings.hoverPreviewsCaption"
+    case hoverNoInfo = "hover.noInfo"
+    case hoverOpenOnGameTracker = "hover.openOnGameTracker"
+    case serversColumnMapImage = "servers.column.mapImage"
 }

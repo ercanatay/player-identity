@@ -352,7 +352,7 @@
 "server.form.groupNew" = "新しいグループ…";
 "server.form.groupName" = "新しいグループ名";
 "server.details" = "メモと異議申し立て…";
-"server.details.title" = "%@ · メモと異議申し立て";
+"server.details.title" = "%@ · サーバーの詳細";
 "notes.title" = "メモ";
 "notes.count" = "%@ / 2000";
 "notes.tooLong" = "メモは最大2000文字までです。";
@@ -1410,3 +1410,9 @@
 "servers.column.pingHelp" = "Pingで並べ替え";
 "servers.sort.ascending" = "昇順に並べ替え済み";
 "servers.sort.descending" = "降順に並べ替え済み";
+"server.detailsMenu" = "サーバーの詳細";
+"settings.hoverPreviews" = "ホバープレビュー";
+"settings.hoverPreviewsCaption" = "マップまたはサーバー名にポインターを1秒ほど合わせると、プレビューが表示されます。同じ情報はサーバーの詳細にもあります。";
+"hover.noInfo" = "GameTracker の情報はありません";
+"hover.openOnGameTracker" = "GameTracker で開く";
+"servers.column.mapImage" = "マップ画像";

@@ -352,7 +352,7 @@
 "server.form.groupNew" = "Нова група…";
 "server.form.groupName" = "Име на новата група";
 "server.details" = "Бележки и обжалване…";
-"server.details.title" = "%@ · Бележки и обжалване";
+"server.details.title" = "%@ · Сървърни подробности";
 "notes.title" = "Бележки";
 "notes.count" = "%@ / 2000";
 "notes.tooLong" = "Бележката може да съдържа най-много 2000 знака.";
@@ -1410,3 +1410,9 @@
 "servers.column.pingHelp" = "Сортиране по пинг";
 "servers.sort.ascending" = "сортирано възходящо";
 "servers.sort.descending" = "сортирано низходящо";
+"server.detailsMenu" = "Сървърни подробности";
+"settings.hoverPreviews" = "Визуализации при задържане";
+"settings.hoverPreviewsCaption" = "Задръжте показалеца върху карта или име на сървър за секунда, за да видите визуализация. Същата информация е налична в сървърните подробности.";
+"hover.noInfo" = "Няма информация от GameTracker";
+"hover.openOnGameTracker" = "Отвори в GameTracker";
+"servers.column.mapImage" = "Изображение на картата";

@@ -352,7 +352,7 @@
 "server.form.groupNew" = "नया समूह…";
 "server.form.groupName" = "नए समूह का नाम";
 "server.details" = "नोट्स और अपील…";
-"server.details.title" = "%@ · नोट्स और अपील";
+"server.details.title" = "%@ · सर्वर विवरण";
 "notes.title" = "नोट्स";
 "notes.count" = "%@ / 2000";
 "notes.tooLong" = "एक नोट में अधिकतम 2000 वर्ण हो सकते हैं।";
@@ -1410,3 +1410,9 @@
 "servers.column.pingHelp" = "पिंग के अनुसार क्रमबद्ध करें";
 "servers.sort.ascending" = "आरोही क्रम में क्रमबद्ध";
 "servers.sort.descending" = "अवरोही क्रम में क्रमबद्ध";
+"server.detailsMenu" = "सर्वर विवरण";
+"settings.hoverPreviews" = "होवर पूर्वावलोकन";
+"settings.hoverPreviewsCaption" = "किसी मानचित्र या सर्वर नाम पर कुछ क्षण के लिए पॉइंटर रखें ताकि उसका पूर्वावलोकन देखा जा सके। वही जानकारी सर्वर विवरण में भी उपलब्ध है।";
+"hover.noInfo" = "कोई GameTracker जानकारी नहीं";
+"hover.openOnGameTracker" = "GameTracker पर खोलें";
+"servers.column.mapImage" = "मानचित्र छवि";

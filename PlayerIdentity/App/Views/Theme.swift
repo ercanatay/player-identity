@@ -149,13 +149,16 @@ enum Metrics {
         static let country: CGFloat = 72
         /// §82.9 the former map · players · ping column, split in three.
         static let map: CGFloat = 104
+        /// §84.8 the thumbnail column (the 34 pt image plus room).
+        static let image: CGFloat = 40
         static let players: CGFloat = 64
         static let ping: CGFloat = 64
         static let ban: CGFloat = 196
         static let menu: CGFloat = 24
         static let gap: CGFloat = 12
-        /// Below this table width the map · players · ping column folds into the server tooltip (720 pt windows).
-        static let compactTable: CGFloat = 860
+        /// Below this table width country, map, image, players and ping fold into the server tooltip (§84.8: the 40 pt
+        /// Image column and its gap raised the threshold from 860 to 912).
+        static let compactTable: CGFloat = 912
     }
 
     /// §48 shared pieces of the secondary windows (History, Ban Matrix, Metrics card).
