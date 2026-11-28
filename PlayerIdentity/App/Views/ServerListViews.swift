@@ -1,6 +1,46 @@
 import AppKit
 import SwiftUI
 
+/// §84.8 the columns of the server table, in order: Server · Country · CID · Map · Image · Players · Ping · Ban status.
+/// The header and the rows both walk this list, so they cannot disagree.
+enum ServerListColumn: CaseIterable, Sendable {
+    case server, country, cid, map, image, players, ping, ban
+
+    /// The sort a header click starts; `nil` = not sortable (the Image column, CID, Server, Ban status).
+    var sortKey: ServerSortKey? {
+        switch self {
+        case .country: return .country
+        case .map: return .map
+        case .players: return .players
+        case .ping: return .ping
+        case .server, .cid, .image, .ban: return nil
+        }
+    }
+
+    /// Country, map, image, players and ping fold into the server tooltip in narrow windows (`showsInfo == false`);
+    /// a folded column takes no room.
+    var foldsInNarrowWindow: Bool {
+        switch self {
+        case .country, .map, .image, .players, .ping: return true
+        case .server, .cid, .ban: return false
+        }
+    }
+
+    /// §84.3/§84.4/§84.8 what resting on a cell opens: the big map preview from the map name **or** the thumbnail
+    /// (only while a map is known), the GameTracker card from the server name only; no other cell opens anything.
+    func hoverKind(serverID: UUID, hasMap: Bool) -> HoverPreviewKind? {
+        switch self {
+        case .map, .image: return hasMap ? .map(serverID: serverID) : nil
+        case .server: return .serverCard(serverID: serverID)
+        case .country, .cid, .players, .ping, .ban: return nil
+        }
+    }
+
+    static func visible(showsInfo: Bool) -> [ServerListColumn] {
+        allCases.filter { showsInfo || !$0.foldsInNarrowWindow }
+    }
+}
+
 /// Row callbacks; the row itself holds no model (§8, §29–§33).
 struct ServerRowActions {
     var copy: (String) -> Void = { _ in }
@@ -11,6 +51,11 @@ struct ServerRowActions {
     var fixActions: [ServerAction] = []
     /// §29: `nil` = Xash3D is not installed (the action is hidden).
     var join: (() -> Void)?
+    /// §84 hover previews: the pointer rests on the map cell / the server name.
+    var hoverBegan: (HoverPreviewKind) -> Void = { _ in }
+    /// §84.2 the 34×24 map thumbnail (built by the list, which owns the model).
+    var thumbnail: AnyView = AnyView(EmptyView())
+    var hoverEnded: (HoverPreviewKind) -> Void = { _ in }
     /// §80 "Refresh Country" (a lookup that ignores the cache; no-op while the lookup is switched off).
     var refreshCountry: () -> Void = {}
     /// §76.6 "Join with ▾": `nil` = Xash3D is not installed.
@@ -73,7 +118,7 @@ enum ServerActionList {
                 model.recheckServer(id)
             })
         }
-        actions.append(ServerAction(id: "details", symbol: "note.text", title: L10n.text(.serverDetails)) {
+        actions.append(ServerAction(id: "details", symbol: "note.text", title: L10n.text(.serverDetailsMenu)) {
             details(id)
         })
         return actions
@@ -504,6 +549,9 @@ struct ServersCard: View {
         case .focusSearch: focus = .search
         case .select(let id): selection = id
         case .open(let id): presenter.details(id)
+        case .selectAndOpen(let id):
+            selection = id
+            presenter.details(id)
         case .clearSelection: selection = nil
         case .ignored: return .ignored
         }
@@ -519,6 +567,9 @@ struct ServersCard: View {
             fix: model.fixKind(for: id) == nil ? nil : { model.beginFix(id) },
             fixActions: ServerActionList.actions(for: entry, model: model, details: presenter.details),
             join: model.isGameAppInstalled ? { model.joinGame(id) } : nil,
+            hoverBegan: { model.hoverPreviews.hoverBegan($0) },
+            thumbnail: AnyView(MapThumbnail(model: model, entry: entry)),
+            hoverEnded: { model.hoverPreviews.hoverEnded($0) },
             refreshCountry: { model.lookupGameTracker(for: id, force: true) },
             joinWith: model.isGameAppInstalled ? { model.joinGame(id, identity: $0) } : nil,
             steamMenu: model.steamMenuItem(for: id),
@@ -553,21 +604,9 @@ private struct ServerTableHeader: View {
     var body: some View {
         HStack(spacing: Metrics.Column.gap) {
             Color.clear.frame(width: Metrics.Column.marks)
-            Text(L10n.text(.banMatrixServer)).frame(maxWidth: .infinity, alignment: .leading)
-            if showsInfo {
-                sortHeader(.country, title: L10n.text(.serversColumnCountry), help: L10n.text(.serversColumnCountryHelp),
-                           identifier: "countrySort", width: Metrics.Column.country)
+            ForEach(ServerListColumn.visible(showsInfo: showsInfo), id: \.self) { column in
+                header(column)
             }
-            Text(L10n.text(.serversColumnCID)).frame(width: Metrics.Column.cid, alignment: .leading)
-            if showsInfo {
-                sortHeader(.map, title: L10n.text(.serversColumnMap), help: L10n.text(.serversColumnMapHelp),
-                           identifier: "mapSort", width: Metrics.Column.map)
-                sortHeader(.players, title: L10n.text(.serversColumnPlayers), help: L10n.text(.serversColumnPlayersHelp),
-                           identifier: "playersSort", width: Metrics.Column.players)
-                sortHeader(.ping, title: L10n.text(.serversColumnPing), help: L10n.text(.serversColumnPingHelp),
-                           identifier: "pingSort", width: Metrics.Column.ping)
-            }
-            Text(L10n.text(.serversColumnBan)).frame(width: Metrics.Column.ban, alignment: .leading)
             Color.clear.frame(width: Metrics.Column.menu)
         }
         .font(TypeScale.captionStrong)
@@ -578,6 +617,37 @@ private struct ServerTableHeader: View {
         .overlay(alignment: .bottom) { ThemedDivider() }
         .accessibilityElement(children: .contain)
         .accessibilityAddTraits(.isHeader)
+    }
+
+    @ViewBuilder
+    private func header(_ column: ServerListColumn) -> some View {
+        switch column {
+        case .server:
+            Text(L10n.text(.banMatrixServer)).frame(maxWidth: .infinity, alignment: .leading)
+        case .country:
+            sortHeader(.country, title: L10n.text(.serversColumnCountry), help: L10n.text(.serversColumnCountryHelp),
+                       identifier: "countrySort", width: Metrics.Column.country)
+        case .cid:
+            Text(L10n.text(.serversColumnCID)).frame(width: Metrics.Column.cid, alignment: .leading)
+        case .map:
+            sortHeader(.map, title: L10n.text(.serversColumnMap), help: L10n.text(.serversColumnMapHelp),
+                       identifier: "mapSort", width: Metrics.Column.map)
+        case .image:
+            // §84.8 a photo symbol instead of a text; not sortable.
+            Image(systemName: "photo")
+                .frame(width: Metrics.Column.image, alignment: .leading)
+                .accessibilityLabel(L10n.text(.serversColumnMapImage))
+                .help(L10n.text(.serversColumnMapImage))
+                .accessibilityIdentifier("imageColumn")
+        case .players:
+            sortHeader(.players, title: L10n.text(.serversColumnPlayers), help: L10n.text(.serversColumnPlayersHelp),
+                       identifier: "playersSort", width: Metrics.Column.players)
+        case .ping:
+            sortHeader(.ping, title: L10n.text(.serversColumnPing), help: L10n.text(.serversColumnPingHelp),
+                       identifier: "pingSort", width: Metrics.Column.ping)
+        case .ban:
+            Text(L10n.text(.serversColumnBan)).frame(width: Metrics.Column.ban, alignment: .leading)
+        }
     }
 
     /// A header that sorts on click: a chevron shows the active direction; one sort is active at a time.
@@ -665,17 +735,9 @@ struct ServerRowView: View {
     var body: some View {
         HStack(spacing: Metrics.Column.gap) {
             marks.frame(width: Metrics.Column.marks, alignment: .leading)
-            serverCell.frame(maxWidth: .infinity, alignment: .leading)
-            if showsInfo {
-                countryCell.frame(width: Metrics.Column.country, alignment: .leading)
+            ForEach(ServerListColumn.visible(showsInfo: showsInfo), id: \.self) { column in
+                cell(column)
             }
-            cidCell.frame(width: Metrics.Column.cid, alignment: .leading)
-            if showsInfo {
-                mapCell.frame(width: Metrics.Column.map, alignment: .leading)
-                playersCell.frame(width: Metrics.Column.players, alignment: .leading)
-                pingCell.frame(width: Metrics.Column.ping, alignment: .leading)
-            }
-            banCell.frame(width: Metrics.Column.ban, alignment: .leading)
             rowMenu.frame(width: Metrics.Column.menu)
         }
         .padding(.horizontal, Space.s2)
@@ -697,6 +759,21 @@ struct ServerRowView: View {
     }
 
     // MARK: Cells
+
+    /// §84.8 one cell of the row, in the order of `ServerListColumn`.
+    @ViewBuilder
+    private func cell(_ column: ServerListColumn) -> some View {
+        switch column {
+        case .server: serverCell.frame(maxWidth: .infinity, alignment: .leading)
+        case .country: countryCell.frame(width: Metrics.Column.country, alignment: .leading)
+        case .cid: cidCell.frame(width: Metrics.Column.cid, alignment: .leading)
+        case .map: mapCell.frame(width: Metrics.Column.map, alignment: .leading)
+        case .image: imageCell.frame(width: Metrics.Column.image, alignment: .leading)
+        case .players: playersCell.frame(width: Metrics.Column.players, alignment: .leading)
+        case .ping: pingCell.frame(width: Metrics.Column.ping, alignment: .leading)
+        case .ban: banCell.frame(width: Metrics.Column.ban, alignment: .leading)
+        }
+    }
 
     /// §80 flag + ISO code, or `—` (spoken as "Unknown").
     private var countryCell: some View {
@@ -777,6 +854,11 @@ struct ServerRowView: View {
             .lineLimit(1)
             .truncationMode(.tail)
             .help(entry.banCheck?.info?.name.map { entry.label + "\n" + $0 } ?? entry.label)
+            // §84.4 only the name opens the GameTracker card (the row alone never does).
+            .onHover { inside in
+                guard let kind = ServerListColumn.server.hoverKind(serverID: entry.id, hasMap: hasMap) else { return }
+                if inside { actions.hoverBegan(kind) } else { actions.hoverEnded(kind) }
+            }
     }
 
     /// `host → IP:port` (host truncates, the address never does); IP literals show `IP:port` only.
@@ -890,6 +972,14 @@ struct ServerRowView: View {
     }
 
     /// §82.9 map `de_dust2`, players `9/32`, ping `14 ms`; `—` when unknown.
+    private var hasMap: Bool { entry.banCheck?.info?.map != nil }
+
+    private func mapHover(_ inside: Bool) {
+        guard let kind = ServerListColumn.map.hoverKind(serverID: entry.id, hasMap: hasMap) else { return }
+        if inside { actions.hoverBegan(kind) } else { actions.hoverEnded(kind) }
+    }
+
+    /// The map name only (§84.8); resting on it opens the big preview.
     private var mapCell: some View {
         Text(verbatim: infoText.map)
             .font(TypeScale.mono)
@@ -897,6 +987,16 @@ struct ServerRowView: View {
             .truncationMode(.tail)
             .help(infoText.map)
             .accessibilityIdentifier("serverMap")
+            .contentShape(Rectangle())
+            .onHover(perform: mapHover)
+    }
+
+    /// The 34×24 thumbnail in its own column (§84.8): resting on it opens the big preview, a click opens the details.
+    private var imageCell: some View {
+        actions.thumbnail
+            .contentShape(Rectangle())
+            .onHover(perform: mapHover)
+            .onTapGesture { actions.details() }
     }
 
     private var playersCell: some View {
@@ -999,7 +1099,7 @@ struct ServerRowView: View {
             }
             Divider()
         } else {
-            Button(L10n.text(.serverDetails), action: actions.details)
+            Button(L10n.text(.serverDetailsMenu), action: actions.details)
         }
         Button(L10n.text(.serversCountryRefresh), action: actions.refreshCountry)
         Button(L10n.text(.shareCardCreate), action: actions.shareCard)

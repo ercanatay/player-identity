@@ -352,7 +352,7 @@
 "server.form.groupNew" = "Grup baru…";
 "server.form.groupName" = "Nama grup baru";
 "server.details" = "Catatan dan Banding…";
-"server.details.title" = "%@ · Catatan dan banding";
+"server.details.title" = "%@ · Detail server";
 "notes.title" = "Catatan";
 "notes.count" = "%@ / 2000";
 "notes.tooLong" = "Catatan maksimal 2000 karakter.";
@@ -1410,3 +1410,9 @@
 "servers.column.pingHelp" = "Urutkan berdasarkan ping";
 "servers.sort.ascending" = "diurutkan menaik";
 "servers.sort.descending" = "diurutkan menurun";
+"server.detailsMenu" = "Detail server";
+"settings.hoverPreviews" = "Pratinjau saat diarahkan";
+"settings.hoverPreviewsCaption" = "Arahkan penunjuk ke peta atau nama server selama sebentar untuk melihat pratinjau. Informasi yang sama juga tersedia di detail server.";
+"hover.noInfo" = "Tidak ada informasi GameTracker";
+"hover.openOnGameTracker" = "Buka di GameTracker";
+"servers.column.mapImage" = "Gambar peta";

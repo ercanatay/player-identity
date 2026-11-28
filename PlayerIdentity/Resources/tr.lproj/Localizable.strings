@@ -352,7 +352,7 @@
 "server.form.groupNew" = "Yeni grup…";
 "server.form.groupName" = "Yeni grup adı";
 "server.details" = "Notlar ve itiraz…";
-"server.details.title" = "%@ · Notlar ve itiraz";
+"server.details.title" = "%@ · Sunucu ayrıntıları";
 "notes.title" = "Notlar";
 "notes.count" = "%@ / 2000";
 "notes.tooLong" = "Not en fazla 2000 karakter olabilir.";
@@ -1410,3 +1410,9 @@
 "servers.column.pingHelp" = "Pinge göre sırala";
 "servers.sort.ascending" = "artan sıralı";
 "servers.sort.descending" = "azalan sıralı";
+"server.detailsMenu" = "Sunucu ayrıntıları";
+"settings.hoverPreviews" = "Hover önizlemeleri";
+"settings.hoverPreviewsCaption" = "İmleci bir saniye bir haritanın veya sunucu adının üzerinde tutunca önizleme açılır. Aynı bilgi sunucu ayrıntılarında da var.";
+"hover.noInfo" = "GameTracker bilgisi yok";
+"hover.openOnGameTracker" = "GameTracker’da aç";
+"servers.column.mapImage" = "Harita resmi";

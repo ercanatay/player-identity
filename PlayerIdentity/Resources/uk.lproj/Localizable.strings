@@ -352,7 +352,7 @@
 "server.form.groupNew" = "Нова група…";
 "server.form.groupName" = "Назва нової групи";
 "server.details" = "Примітки та апеляція…";
-"server.details.title" = "%@ · Примітки та апеляція";
+"server.details.title" = "%@ · Відомості про сервер";
 "notes.title" = "Примітки";
 "notes.count" = "%@ / 2000";
 "notes.tooLong" = "Примітка може містити не більше ніж 2000 символів.";
@@ -1410,3 +1410,9 @@
 "servers.column.pingHelp" = "Сортувати за пінгом";
 "servers.sort.ascending" = "відсортовано за зростанням";
 "servers.sort.descending" = "відсортовано за спаданням";
+"server.detailsMenu" = "Відомості про сервер";
+"settings.hoverPreviews" = "Попередній перегляд при наведенні";
+"settings.hoverPreviewsCaption" = "Затримайте вказівник на карті або назві сервера на секунду, щоб побачити попередній перегляд.";
+"hover.noInfo" = "Немає даних GameTracker";
+"hover.openOnGameTracker" = "Відкрити в GameTracker";
+"servers.column.mapImage" = "Зображення карти";

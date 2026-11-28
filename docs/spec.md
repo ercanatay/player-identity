@@ -2352,3 +2352,85 @@ Sunucu listesinde **aktif oyuncu** (`9/32`) ve **current map** bilgisini güncel
 - Sıralama oturumluk (kalıcı değil); liste sırası varsayılan.
 - l10n: yeni başlıklar + yardım metinleri 26 dilde; parity yeşil.
 - Testler: her kolon için artan/azalan/liste sırası döngüsü, eksik değerlerin sonda olması, tek aktif sıralama, dar pencere katlaması.
+
+## 83. Ayrıntı menü etiketi, Return davranışı ve görsel yedeği — v5.8.2, uygulama 2.29.1 build 61
+
+### 83.1 Ayrıntı menü etiketi
+- Sunucu satırı menüsündeki “detayı aç” öğesi **yanlış anahtar** kullanıyor (`server.details` = “Notlar ve itiraz…”).
+- Doğrusu: **`serverDetails.title`** (“Sunucu ayrıntıları” / “Server details”). `server.details` yalnız notlar/itiraz içeriği için kalır.
+- Aynı düzeltme hem sağ tık menüsünde hem satır sonu (⋯) menüsünde geçerli.
+
+### 83.2 Return davranışı
+- Seçim varsa: Return ayrıntıyı açar (mevcut).
+- **Seçim yoksa:** Return **ilk görünür satırı seçer ve ayrıntısını açar** (kullanıcı önce tıklamak zorunda kalmasın).
+- Görünür satır yoksa (filtre boş): hiçbir şey olmaz, odak arama alanına gider.
+
+### 83.3 Harita görseli yedeği
+- Harita görseli yoksa (404 / `nomap`), **sunucu banner’ı** gösterilir:
+  `https://cache.gametracker.com/server_info/<host>:<port>/banner_560x95.png`
+- Banner da yüklenemezse yer tutucu (mevcut davranış).
+- Görsel yalnız detay panelinde, tembel yüklenir; önbelleğe alınır (aynı sunucu için tekrar indirilmez).
+- Görselin üzerine tıklama: GameTracker sayfasını açar (mevcut bağlantı).
+
+### 83.4 Kabul kriterleri ve testler
+1. Menü öğesi metni `serverDetails.title` ile gelir (TR “Sunucu ayrıntıları”, EN “Server details”); `server.details` menüde kullanılmaz.
+2. Seçim yokken Return ilk satırı seçip ayrıntıyı açar; boş listede aramaya odaklanır.
+3. Harita görseli 404 ise banner URL’si denenir; banner da yoksa yer tutucu.
+4. Görsel URL’si doğru üretilir (IPv4/IPv6, yüzde-kodlama).
+5. Testler gerçek ağ kullanmaz (enjekte edilebilir görsel yükleyici); mevcut testler geçer.
+6. l10n parity + `sync-spec.sh --check` yeşil.
+
+## 84. Hover önizlemeleri: harita ve GameTracker kartı — v5.9, uygulama 2.30.0 build 62
+
+### 84.1 Amaç
+Listeyi kalabalıklaştırmadan bilgiye hızlı erişim: **harita** ve **sunucu** üzerine 1 saniye gelince zengin önizleme; mouse çekilince kapanır.
+
+### 84.2 Harita hücresi
+- Hücre düzeni: **harita adı** + sağında **küçük resim** (34×24 pt, 4 pt köşe yarıçapı, hafif çerçeve).
+- Küçük resim kaynağı: harita görseli varsa `image.gametracker.com/images/maps/160x120/<oyun>/<harita>.jpg`; yoksa **genel harita simgesi** (yer tutucu); banner bu hücrede **kullanılmaz** (banner §83’te yalnız detay panelinde).
+- Görsel **tembel** yüklenir ve bellek içi önbelleğe alınır; aynı harita için tekrar indirilmez.
+
+### 84.3 Harita önizlemesi (hover)
+- Harita adı **veya** küçük resim üzerine **1,0 sn** durunca **büyük önizleme** açılır: görsel **320×240 pt** (kaynak 160×120 olduğu için 2× ölçek, yumuşatmalı), altında harita adı.
+- Mouse ayrılınca **hemen** kapanır (150 ms solma). Kaydırma, tıklama, menü açılması veya pencere değişimi kapatır.
+- Önizleme imlecin **altında kalmaz** (8 pt sağa/aşağı ofset); böylece “aç-kapa” titremesi olmaz.
+- Küçük resme **tıklama** → sunucu ayrıntıları açılır (mevcut davranış).
+
+### 84.4 Sunucu (ad) hücresi — GameTracker kartı
+- **Sunucu adı** üzerine **1,0 sn** durunca **GameTracker kartı** açılır: sıra + yüzdelik, son tarama, oyuncu/max, bot, aylık ortalama, **Server Manager** (Kopyala), clan, ülke; en altta “GameTracker’da aç”.
+- Veri yoksa: “GameTracker bilgisi yok — **Yenile**” ve tek tıkla çekme; veri varsa ama bayatsa “son tarama” satırı gösterilir.
+- Mouse ayrılınca kapanır; kartın **içine** girildiğinde **kapanmaz** (Kopyala/bağlantı kullanılabilir), karttan çıkınca kapanır.
+- Satır hover’ı tek başına kart açmaz (yanlışlıkla açılmayı önler); yalnız **ad hücresi** tetikler.
+
+### 84.5 Ortak davranış
+- Gecikme **1,0 sn**; ayrılınca iptal. Aynı anda **tek** önizleme.
+- `Escape` önizlemeyi kapatır; önizleme açıkken satır menüsü/sheet açılırsa kapanır.
+- **Ayarlar → Genel → Sunucu listesi → “Hover önizlemeleri”** (varsayılan **açık**); kapalıyken hiçbir hover paneli açılmaz.
+- **Reduce Motion** açıksa animasyon yok (anında aç/kapa).
+- **Erişilebilirlik:** hover yalnızca ek bilgi; aynı veri klavye ile **Return → ayrıntılar** üzerinden erişilebilir. VoiceOver hover panellerini okumaz; paneller `accessibilityHidden`.
+
+### 84.6 Uygulama notları
+- Panel: **aktive etmeyen** (non-activating), odak çalmayan, gölgeli, kenarlıklı yüzen panel (NSPanel `.nonactivatingPanel`, `canBecomeKey = false`); SwiftUI içeriği `NSHostingView` ile.
+- Konum: ekran sınırları içinde kalacak şekilde hizalanır (ekranın altına taşarsa yukarı açar).
+- Pencere kapanınca/uygulama pasifleşince paneller kapanır (temizlik).
+- Testler: gecikme/iptal mantığı, tek panel, ayar kapalıyken açılmaması, ofset/ekran sınırı hesabı, Görsel URL üretimi, önbellek; UI görünümü birim testi yerine mantık testi.
+
+### 84.7 Kabul kriterleri
+1. Harita hücresinde küçük resim (veya yer tutucu) görünür; tıklama ayrıntıyı açar.
+2. Harita üzerine 1 sn → büyük önizleme; ayrılınca kapanır; tek panel.
+3. Sunucu adı üzerine 1 sn → GameTracker kartı; içine girince kapanmaz; çıkınca kapanır.
+4. Ayar kapalıyken hiçbir hover paneli yok.
+5. Reduce Motion’da animasyonsuz.
+6. Panel imlecin altında açılmaz; ekran dışına taşmaz.
+7. Erişilebilirlik: paneller `accessibilityHidden`; bilgi Return→ayrıntılar ile erişilebilir.
+8. Testler yeşil; l10n parity + `sync-spec.sh --check` yeşil.
+
+### 84.8 Ayrı “Resim” kolonu (v5.9.1)
+- Küçük harita resmi **harita hücresinin içinde değil**, haritanın **hemen sağında ayrı bir kolonda** gösterilir.
+- Kolon sırası: **Sunucu · Ülke · CID · Harita · Resim · Oyuncu · Ping · Ban durumu**.
+- **Resim** kolonu: genişlik **40 pt**, hücrede **34×24** küçük resim (4 pt köşe); görsel yoksa genel harita simgesi.
+- Başlık: metin yerine **fotoğraf simgesi** (SF Symbol `photo`), erişilebilirlik etiketi “Harita resmi” / “Map image”; **sıralanabilir değil** (tıklama sıralama değiştirmez).
+- **Hover:** harita adı **veya** Resim kolonundaki küçük resim üzerine 1,0 sn → büyük önizleme (§84.3 aynen).
+- **Tıklama:** küçük resme tıklama → sunucu ayrıntıları.
+- **Dar pencere:** Harita + Resim birlikte tooltip’e katlanır (mevcut `showsInfo` davranışı); katlanmışken Resim kolonu **gizlenir** (yer kaplamaz).
+- Tablo genişlik hesabı ve katlanma eşiği yeni kolona göre güncellenir; dar pencerede düzen bozulmaz.

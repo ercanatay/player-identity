@@ -352,7 +352,7 @@
 "server.form.groupNew" = "گروه جدید…";
 "server.form.groupName" = "نام گروه جدید";
 "server.details" = "یادداشت‌ها و فرجام‌خواهی…";
-"server.details.title" = "%@ · یادداشت‌ها و فرجام‌خواهی";
+"server.details.title" = "%@ · جزئیات سرور";
 "notes.title" = "یادداشت‌ها";
 "notes.count" = "%@ / ۲۰۰۰";
 "notes.tooLong" = "یک یادداشت حداکثر می‌تواند ۲۰۰۰ نویسه باشد.";
@@ -1410,3 +1410,9 @@
 "servers.column.pingHelp" = "مرتب‌سازی بر اساس پینگ";
 "servers.sort.ascending" = "به ترتیب صعودی مرتب شده";
 "servers.sort.descending" = "به ترتیب نزولی مرتب شده";
+"server.detailsMenu" = "جزئیات سرور";
+"settings.hoverPreviews" = "پیش‌نمایش با نشانگر";
+"settings.hoverPreviewsCaption" = "برای یک ثانیه نشانگر ماوس را روی نقشه یا نام سرور نگه دارید تا پیش‌نمایش آن را ببینید. همین اطلاعات در جزئیات سرور نیز موجود است.";
+"hover.noInfo" = "اطلاعات GameTracker موجود نیست";
+"hover.openOnGameTracker" = "باز کردن در GameTracker";
+"servers.column.mapImage" = "تصویر نقشه";

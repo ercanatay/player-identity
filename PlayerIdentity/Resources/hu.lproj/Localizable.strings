@@ -352,7 +352,7 @@
 "server.form.groupNew" = "Új csoport…";
 "server.form.groupName" = "Új csoport neve";
 "server.details" = "Megjegyzések és fellebbezés…";
-"server.details.title" = "%@ · Megjegyzések és fellebbezés";
+"server.details.title" = "%@ · Szerver részletei";
 "notes.title" = "Megjegyzések";
 "notes.count" = "%@ / 2000";
 "notes.tooLong" = "A megjegyzés legfeljebb 2000 karakterből állhat.";
@@ -1410,3 +1410,9 @@
 "servers.column.pingHelp" = "Rendezés késleltetés szerint";
 "servers.sort.ascending" = "növekvő sorrendben rendezve";
 "servers.sort.descending" = "csökkenő sorrendben rendezve";
+"server.detailsMenu" = "Szerver részletei";
+"settings.hoverPreviews" = "Előnézet lebegtetéskor";
+"settings.hoverPreviewsCaption" = "Tartsa egy pillanatra a mutatót egy térképen vagy szervernéven az előnézethez. Ugyanezek az információk megtalálhatók a szerver részleteiben.";
+"hover.noInfo" = "Nincs GameTracker-információ";
+"hover.openOnGameTracker" = "Megnyitás a GameTrackeren";
+"servers.column.mapImage" = "Térképkép";

@@ -352,7 +352,7 @@
 "server.form.groupNew" = "Νέα ομάδα…";
 "server.form.groupName" = "Νέο όνομα ομάδας";
 "server.details" = "Σημειώσεις και αίτηση…";
-"server.details.title" = "%@ · Σημειώσεις και αίτηση";
+"server.details.title" = "%@ · Λεπτομέρειες διακομιστή";
 "notes.title" = "Σημειώσεις";
 "notes.count" = "%@ / 2000";
 "notes.tooLong" = "Μια σημείωση μπορεί να έχει το πολύ 2000 χαρακτήρες.";
@@ -1410,3 +1410,9 @@
 "servers.column.pingHelp" = "Ταξινόμηση κατά ping";
 "servers.sort.ascending" = "ταξινομημένα αύξουσα";
 "servers.sort.descending" = "ταξινομημένα φθίνουσα";
+"server.detailsMenu" = "Λεπτομέρειες διακομιστή";
+"settings.hoverPreviews" = "Προεπισκοπήσεις με αιώρηση";
+"settings.hoverPreviewsCaption" = "Τοποθετήστε τον δείκτη πάνω σε χάρτη ή όνομα διακομιστή για λίγο για να τον προεπισκοπήσετε. Οι ίδιες πληροφορίες υπάρχουν στις λεπτομέρειες διακομιστή.";
+"hover.noInfo" = "Δεν υπάρχουν πληροφορίες GameTracker";
+"hover.openOnGameTracker" = "Άνοιγμα στο GameTracker";
+"servers.column.mapImage" = "Εικόνα χάρτη";

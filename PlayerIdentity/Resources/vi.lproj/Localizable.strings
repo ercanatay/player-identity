@@ -352,7 +352,7 @@
 "server.form.groupNew" = "Nhóm mới…";
 "server.form.groupName" = "Tên nhóm mới";
 "server.details" = "Ghi chú và kháng cáo…";
-"server.details.title" = "%@ · Ghi chú và kháng cáo";
+"server.details.title" = "%@ · Chi tiết máy chủ";
 "notes.title" = "Ghi chú";
 "notes.count" = "%@ / 2000";
 "notes.tooLong" = "Ghi chú có tối đa 2000 ký tự.";
@@ -1410,3 +1410,9 @@
 "servers.column.pingHelp" = "Sắp xếp theo ping";
 "servers.sort.ascending" = "sắp xếp tăng dần";
 "servers.sort.descending" = "sắp xếp giảm dần";
+"server.detailsMenu" = "Chi tiết máy chủ";
+"settings.hoverPreviews" = "Xem trước khi di chuột";
+"settings.hoverPreviewsCaption" = "Đặt con trỏ lên bản đồ hoặc tên máy chủ trong một giây để xem trước. Thông tin tương tự cũng có trong phần chi tiết máy chủ.";
+"hover.noInfo" = "Không có thông tin GameTracker";
+"hover.openOnGameTracker" = "Mở trên GameTracker";
+"servers.column.mapImage" = "Ảnh bản đồ";

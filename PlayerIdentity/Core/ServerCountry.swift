@@ -45,6 +45,20 @@ struct GameTrackerInfo: Codable, Sendable, Equatable {
         self.mapImageURL = mapImageURL
     }
 
+    /// §83.3 the server banner shown when the map image is missing (404 / `nomap`).
+    static func bannerURL(host: String, port: Int) -> URL? {
+        GameTrackerFetcher.addressComponent(host: host, port: port)
+            .flatMap { URL(string: "https://cache.gametracker.com/server_info/\($0)/banner_560x95.png") }
+    }
+
+    /// The game folder of the stored map image path (`…/160x120/<game>/<map>.jpg`), used to build the image of the map
+    /// the server plays now.
+    var gameFolder: String? {
+        guard let parts = mapImageURL?.pathComponents, let index = parts.firstIndex(of: "160x120"),
+              parts.count == index + 3 else { return nil }
+        return parts[index + 1]
+    }
+
     /// `#12` (list badge); `nil` without a rank.
     var rankBadge: String? { rank.map { "#\($0)" } }
 
@@ -111,8 +125,8 @@ struct GameTrackerFetcher: GameTrackerFetching {
         self.gate = gate
     }
 
-    /// Host percent-encoded for the URL; an IPv6 address in square brackets.
-    static func url(host: String, port: Int) -> URL? {
+    /// `<host>:<port>` as GameTracker writes it in a path: host percent-encoded, an IPv6 address in square brackets.
+    static func addressComponent(host: String, port: Int) -> String? {
         let trimmed = host.trimmingCharacters(in: .whitespaces)
         guard !trimmed.isEmpty, HostValidator.isValidPort(port) else { return nil }
         let encoded: String
@@ -122,7 +136,11 @@ struct GameTrackerFetcher: GameTrackerFetching {
             guard let value = trimmed.addingPercentEncoding(withAllowedCharacters: .urlHostAllowed) else { return nil }
             encoded = value
         }
-        return URL(string: "https://www.gametracker.com/server_info/\(encoded):\(port)/")
+        return "\(encoded):\(port)"
+    }
+
+    static func url(host: String, port: Int) -> URL? {
+        addressComponent(host: host, port: port).flatMap { URL(string: "https://www.gametracker.com/server_info/\($0)/") }
     }
 
     func fetch(host: String, port: Int) async -> GameTrackerPage? {
@@ -398,5 +416,82 @@ enum ServerListSorting {
             if same { return lhsIndex < rhsIndex }
             return ascending ? less(a, b) : less(b, a)
         }
+    }
+}
+
+// MARK: - §83.3 map image with the banner as fallback
+
+/// Downloads one image; `nil` for any failure (network, non-2xx, empty body). GET only, no cookies.
+protocol GameTrackerImageLoading: Sendable {
+    func data(from url: URL) async -> Data?
+}
+
+/// Default when nothing is injected (tests): nothing is downloaded.
+struct UnavailableGameTrackerImageLoader: GameTrackerImageLoading {
+    init() {}
+    func data(from url: URL) async -> Data? { nil }
+}
+
+struct URLSessionGameTrackerImageLoader: GameTrackerImageLoading {
+    let http: any HTTPClient
+
+    init(http: any HTTPClient = CookielessHTTPClient()) { self.http = http }
+
+    func data(from url: URL) async -> Data? {
+        guard let result = try? await http.get(url, timeout: GameTrackerFetcher.timeout),
+              (200..<300).contains(result.statusCode), !result.data.isEmpty else { return nil }
+        return result.data
+    }
+}
+
+/// What the details panel shows for a server.
+enum GameTrackerImage: Sendable, Equatable {
+    case map(Data)
+    case banner(Data)
+}
+
+/// §83.3 the map image, else the server banner, else nothing (the placeholder). Lazy (called by the details panel
+/// only) and cached in memory per server, so the same server is not downloaded twice; `forget` drops the entry
+/// ("Refresh").
+actor GameTrackerImageResolver {
+    private let loader: any GameTrackerImageLoading
+    private var cache: [String: GameTrackerImage?] = [:]
+
+    init(loader: any GameTrackerImageLoading = UnavailableGameTrackerImageLoader()) {
+        self.loader = loader
+    }
+
+    func image(host: String, port: Int, mapURL: URL?) async -> GameTrackerImage? {
+        let key = (GameTrackerFetcher.addressComponent(host: host, port: port) ?? host) + "|" + (mapURL?.absoluteString ?? "")
+        if let cached = cache[key] { return cached }
+        var result: GameTrackerImage?
+        if let mapURL, let data = await loader.data(from: mapURL) {
+            result = .map(data)
+        } else if let banner = GameTrackerInfo.bannerURL(host: host, port: port), let data = await loader.data(from: banner) {
+            result = .banner(data)
+        }
+        cache[key] = .some(result)
+        return result
+    }
+
+    func forget(host: String, port: Int) {
+        let prefix = (GameTrackerFetcher.addressComponent(host: host, port: port) ?? host) + "|"
+        for key in cache.keys where key.hasPrefix(prefix) { cache[key] = nil }
+    }
+}
+
+/// §84.2 map images of the list thumbnails and the big preview: lazy, cached in memory per image URL (a map seen by
+/// several servers is downloaded once); a failure is remembered too. No banner here.
+actor MapImageCache {
+    private let loader: any GameTrackerImageLoading
+    private var cache: [URL: Data?] = [:]
+
+    init(loader: any GameTrackerImageLoading = UnavailableGameTrackerImageLoader()) { self.loader = loader }
+
+    func data(for url: URL) async -> Data? {
+        if let cached = cache[url] { return cached }
+        let data = await loader.data(from: url)
+        cache[url] = .some(data)
+        return data
     }
 }

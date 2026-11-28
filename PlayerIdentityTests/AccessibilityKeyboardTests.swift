@@ -49,7 +49,7 @@ final class AccessibilityKeyboardTests: XCTestCase {
         XCTAssertEqual(press(.home, c), .select(a))
         XCTAssertEqual(press(.end, a), .select(c))
         XCTAssertEqual(press(.returnKey, b), .open(b))
-        XCTAssertEqual(press(.returnKey, nil), .ignored)
+        XCTAssertEqual(press(.returnKey, nil), .selectAndOpen(a))   // §83.2 no selection: the first row opens
         XCTAssertEqual(press(.escape, b), .clearSelection)
         XCTAssertEqual(press(.escape, nil), .ignored)           // Esc goes on (e.g. closes a sheet)
         XCTAssertEqual(press(.find, b), .focusSearch)
@@ -57,13 +57,14 @@ final class AccessibilityKeyboardTests: XCTestCase {
         // A selection that is filtered out / in a collapsed group counts as none.
         let hidden = UUID()
         XCTAssertEqual(press(.downArrow, hidden), .select(a))
-        XCTAssertEqual(press(.returnKey, hidden), .ignored)
+        XCTAssertEqual(press(.returnKey, hidden), .selectAndOpen(a))
         XCTAssertEqual(press(.escape, hidden), .ignored)
 
-        // Empty table: only ⌘F does something.
+        // Empty table: only ⌘F and Return do something.
         for key in MainWindowKey.allCases {
             let outcome = MainWindowKeyboard.handle(key, selection: nil, rows: [])
-            XCTAssertEqual(outcome, key == .find ? .focusSearch : .ignored, "\(key)")
+            // ⌘F and Return (§83.2: no row to open) go to the search field; the rest does nothing.
+            XCTAssertEqual(outcome, key == .find || key == .returnKey ? .focusSearch : .ignored, "\(key)")
         }
     }
 

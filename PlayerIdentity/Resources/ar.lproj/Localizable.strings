@@ -352,7 +352,7 @@
 "server.form.groupNew" = "مجموعة جديدة…";
 "server.form.groupName" = "اسم المجموعة الجديدة";
 "server.details" = "ملاحظات والتماس…";
-"server.details.title" = "%@ · ملاحظات والتماس";
+"server.details.title" = "%@ · تفاصيل الخادم";
 "notes.title" = "الملاحظات";
 "notes.count" = "%@ / 2000";
 "notes.tooLong" = "يمكن أن تحتوي الملاحظة على 2000 حرف كحد أقصى.";
@@ -1410,3 +1410,9 @@
 "servers.column.pingHelp" = "ترتيب حسب زمن الاستجابة";
 "servers.sort.ascending" = "مرتب تصاعديًا";
 "servers.sort.descending" = "مرتب تنازليًا";
+"server.detailsMenu" = "تفاصيل الخادم";
+"settings.hoverPreviews" = "معاينات التمرير";
+"settings.hoverPreviewsCaption" = "ضع المؤشر على خريطة أو اسم خادم لثانية واحدة لمعاينته. المعلومات نفسها موجودة في تفاصيل الخادم.";
+"hover.noInfo" = "لا توجد معلومات من GameTracker";
+"hover.openOnGameTracker" = "فتح في GameTracker";
+"servers.column.mapImage" = "صورة الخريطة";

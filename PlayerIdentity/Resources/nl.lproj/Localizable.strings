@@ -352,7 +352,7 @@
 "server.form.groupNew" = "Nieuwe groep…";
 "server.form.groupName" = "Nieuwe groepsnaam";
 "server.details" = "Notities en bezwaar…";
-"server.details.title" = "%@ · Notities en bezwaar";
+"server.details.title" = "%@ · Serverdetails";
 "notes.title" = "Notities";
 "notes.count" = "%@ / 2000";
 "notes.tooLong" = "Een notitie mag maximaal 2000 tekens bevatten.";
@@ -1410,3 +1410,9 @@
 "servers.column.pingHelp" = "Sorteren op ping";
 "servers.sort.ascending" = "oplopend gesorteerd";
 "servers.sort.descending" = "aflopend gesorteerd";
+"server.detailsMenu" = "Serverdetails";
+"settings.hoverPreviews" = "Voorbeeldweergaven bij aanwijzen";
+"settings.hoverPreviewsCaption" = "Houd de aanwijzer enkele seconden boven een kaart of servernaam om een voorbeeld te zien. Dezelfde informatie staat in de serverdetails.";
+"hover.noInfo" = "Geen GameTracker-informatie";
+"hover.openOnGameTracker" = "Openen op GameTracker";
+"servers.column.mapImage" = "Kaartafbeelding";

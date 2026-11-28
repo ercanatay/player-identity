@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import Observation
+import SwiftUI
 import os
 
 /// External dependencies; tests pass fakes (§9).
@@ -53,6 +54,11 @@ struct AppDependencies {
     var observesSystemWake = false
     /// §80/§81: GameTracker lookup of country and server information (the default makes no request).
     var gameTrackerFetcher: any GameTrackerFetching = UnavailableGameTrackerFetcher()
+    /// §83.3 map image / banner download of the details panel (the default downloads nothing).
+    var gameTrackerImageLoader: any GameTrackerImageLoading = UnavailableGameTrackerImageLoader()
+    /// §84 hover previews: the window side (a panel in the app, nothing by default) and the pointer position.
+    var hoverPresenterFactory: @MainActor () -> any HoverPreviewPresenting = { NoopHoverPreviewPresenter() }
+    var hoverMouse: @Sendable () -> CGPoint = { .zero }
     /// §30: launch at login; `nil` = not available (tests inject a fake).
     var loginItem: (any LoginItemControlling)? = nil
     /// §40: opens the ban list page in the browser (the default opens nothing).
@@ -157,6 +163,9 @@ struct AppDependencies {
         deps.banPacing = .live
         deps.observesSystemWake = true
         deps.gameTrackerFetcher = GameTrackerFetcher()
+        deps.gameTrackerImageLoader = URLSessionGameTrackerImageLoader()
+        deps.hoverPresenterFactory = { HoverPanelPresenter() }
+        deps.hoverMouse = { NSEvent.mouseLocation }
         deps.engineInstallerFactory = { EngineInstaller.live(environment: $0) }
         return deps
     }
@@ -206,6 +215,29 @@ final class AppModel {
     var gameTrackerEnabled: Bool {
         didSet { deps.defaults.set(gameTrackerEnabled, forKey: GameTrackerSettings.key) }
     }
+    /// §84.5 Settings > General > Server List > "Hover previews" (on by default). Off: no hover panel ever opens.
+    var hoverPreviewsEnabled: Bool {
+        didSet {
+            deps.defaults.set(hoverPreviewsEnabled, forKey: "hoverPreviewsEnabled")
+            if !hoverPreviewsEnabled { hoverPreviews.closeAll() }
+        }
+    }
+    /// §84 the timing and single-panel rules of the hover previews.
+    @ObservationIgnored private(set) lazy var hoverPreviews: HoverPreviewController = {
+        let presenter = deps.hoverPresenterFactory()
+        if let panel = presenter as? HoverPanelPresenter {
+            panel.contentProvider = { [unowned self] kind in
+                switch kind {
+                case .map(let id): AnyView(MapPreviewContent(model: self, serverID: id))
+                case .serverCard(let id): AnyView(GameTrackerCardContent(model: self, serverID: id))
+                }
+            }
+            panel.onDismissRequest = { [unowned self] in self.hoverPreviews.closeAll() }
+        }
+        return HoverPreviewController(enabled: { [unowned self] in self.hoverPreviewsEnabled }, sleeper: deps.sleeper,
+                                      presenter: presenter, mouse: deps.hoverMouse)
+    }()
+    @ObservationIgnored private lazy var mapImages = MapImageCache(loader: deps.gameTrackerImageLoader)
     /// §49.3 Settings > General > Data > "Automatic backups" (on by default).
     var autoBackupEnabled: Bool {
         didSet { deps.defaults.set(autoBackupEnabled, forKey: DefaultsKey.autoBackupEnabled) }
@@ -548,6 +580,7 @@ final class AppModel {
         servers = snapshot?.servers ?? []
         banCheckEnabled = dependencies.defaults.object(forKey: Self.banCheckDefaultsKey) as? Bool ?? true
         gameTrackerEnabled = GameTrackerSettings.isEnabled(dependencies.defaults)
+        hoverPreviewsEnabled = dependencies.defaults.object(forKey: "hoverPreviewsEnabled") as? Bool ?? true
         notificationsEnabled = dependencies.defaults.object(forKey: DefaultsKey.notificationsEnabled) as? Bool ?? true
         autoBackupEnabled = dependencies.defaults.object(forKey: DefaultsKey.autoBackupEnabled) as? Bool ?? true
         let defaults = dependencies.defaults
@@ -1375,6 +1408,7 @@ final class AppModel {
 
     /// Rows being read now / rows whose last read failed (the panel shows the skeleton / "unavailable").
     private(set) var gameTrackerLoading: Set<UUID> = []
+    @ObservationIgnored private lazy var gameTrackerImages = GameTrackerImageResolver(loader: deps.gameTrackerImageLoader)
     private(set) var gameTrackerFailed: Set<UUID> = []
     /// A failed automatic lookup is not repeated for a while (no loop while a panel is open).
     @ObservationIgnored private var gameTrackerRetryAfter: [UUID: Date] = [:]
@@ -1401,6 +1435,36 @@ final class AppModel {
                 gameTrackerRetryAfter[id] = deps.now().addingTimeInterval(Self.gameTrackerRetryDelay)
             }
         }
+    }
+
+    /// §84.2 the 160×120 image of the map a server plays now: its game folder (from the stored GameTracker image) with
+    /// the live A2S map name; without a live map the stored image; `nil` when GameTracker never described the server.
+    func mapImageURL(for entry: ServerEntry) -> URL? {
+        guard let info = entry.gameTracker else { return nil }
+        if let map = entry.banCheck?.info?.map, let live = GameTrackerInfo.mapImageURL(map: map, game: info.gameFolder) { return live }
+        return info.mapImageURL
+    }
+
+    /// §84.2/§84.3 the map image bytes for the thumbnail and the big preview (cached per URL, no banner); `nil` →
+    /// the generic map symbol. Nothing is downloaded while GameTracker is switched off.
+    func mapImageData(forServer id: UUID) async -> Data? {
+        guard gameTrackerEnabled, let entry = servers.first(where: { $0.id == id }),
+              let url = mapImageURL(for: entry) else { return nil }
+        return await mapImages.data(for: url)
+    }
+
+    /// §83.3 the image of the details panel: the map image, else the server banner, else `nil` (placeholder). Cached per
+    /// server in memory.
+    func gameTrackerImage(for id: UUID) async -> GameTrackerImage? {
+        guard gameTrackerEnabled, let entry = servers.first(where: { $0.id == id }) else { return nil }
+        let mapURL = entry.gameTracker?.mapImageURL ?? GameTrackerInfo.mapImageURL(map: entry.banCheck?.info?.map)
+        return await gameTrackerImages.image(host: entry.host, port: entry.port, mapURL: mapURL)
+    }
+
+    /// "Refresh" of the panel: the cached image is dropped, the next display downloads it again.
+    func forgetGameTrackerImage(for id: UUID) async {
+        guard let entry = servers.first(where: { $0.id == id }) else { return }
+        await gameTrackerImages.forget(host: entry.host, port: entry.port)
     }
 
     /// §81.5 "Copy" of the server manager name; `false` when there is none or the clipboard did not take it.
