@@ -11,6 +11,8 @@ struct ServerRowActions {
     var fixActions: [ServerAction] = []
     /// §29: `nil` = Xash3D is not installed (the action is hidden).
     var join: (() -> Void)?
+    /// §80 "Refresh Country" (a lookup that ignores the cache; no-op while the lookup is switched off).
+    var refreshCountry: () -> Void = {}
     /// §76.6 "Join with ▾": `nil` = Xash3D is not installed.
     var joinWith: ((JoinIdentity) -> Void)?
     /// §77.3 the Steam entry: disabled with a hint without a broker path, "(start broker)" when the broker is down.
@@ -100,6 +102,8 @@ struct ServersCard: View {
     @Environment(\.colorSchemeContrast) private var contrast
     @State private var showsFilters = false
     @State private var collapsed: Set<String> = []
+    /// §80 country column sort (`nil` = list order).
+    @State private var countrySort: Bool?
     @State private var copiedKey: String?
     /// Width of the table; below `Metrics.Column.compactTable` the map · players · ping column folds into the tooltip.
     @State private var tableWidth: CGFloat = 900
@@ -387,10 +391,21 @@ struct ServersCard: View {
 
     // MARK: Table
 
+    /// §80 none → ascending → descending → none.
+    static func nextCountrySort(_ current: Bool?) -> Bool? {
+        switch current {
+        case nil: return true
+        case true?: return false
+        case false?: return nil
+        }
+    }
+
     private var displaySections: [ServerSection] {
         let sections = model.serverSections(filter: model.serverFilter).compactMap { section -> ServerSection? in
             let rows = section.servers.filter(matchesOptions)
-            return rows.isEmpty ? nil : ServerSection(group: section.group, servers: rows)
+            guard !rows.isEmpty else { return nil }
+            return ServerSection(group: section.group,
+                                 servers: countrySort.map { ServerCountryDisplay.sorted(rows, ascending: $0) } ?? rows)
         }
         guard options.groupBySection, !model.serverGroups.isEmpty else {
             let all = sections.flatMap(\.servers)
@@ -414,7 +429,7 @@ struct ServersCard: View {
         let sections = displaySections
         let showsInfo = tableWidth >= Metrics.Column.compactTable
         return VStack(spacing: 0) {
-            ServerTableHeader(showsInfo: showsInfo)
+            ServerTableHeader(showsInfo: showsInfo, countrySort: countrySort) { countrySort = Self.nextCountrySort(countrySort) }
             if sections.isEmpty {
                 VStack(spacing: Space.s2) {
                     Text(L10n.text(.serversFilterEmpty)).foregroundStyle(Palette.text2)
@@ -509,6 +524,7 @@ struct ServersCard: View {
             fix: model.fixKind(for: id) == nil ? nil : { model.beginFix(id) },
             fixActions: ServerActionList.actions(for: entry, model: model, details: presenter.details),
             join: model.isGameAppInstalled ? { model.joinGame(id) } : nil,
+            refreshCountry: { model.lookupGameTracker(for: id, force: true) },
             joinWith: model.isGameAppInstalled ? { model.joinGame(id, identity: $0) } : nil,
             steamMenu: model.steamMenuItem(for: id),
             steamBadge: model.steamBadge(for: entry),
@@ -535,11 +551,30 @@ struct ServersCard: View {
 /// Column header row (28 pt, 11 semibold secondary, sentence case).
 private struct ServerTableHeader: View {
     var showsInfo = true
+    /// §80 `nil` = the list order; `true` / `false` = ascending / descending by country code.
+    var countrySort: Bool?
+    var toggleCountrySort: () -> Void = {}
 
     var body: some View {
         HStack(spacing: Metrics.Column.gap) {
             Color.clear.frame(width: Metrics.Column.marks)
             Text(L10n.text(.banMatrixServer)).frame(maxWidth: .infinity, alignment: .leading)
+            if showsInfo {
+                Button(action: toggleCountrySort) {
+                    HStack(spacing: 2) {
+                        Text(L10n.text(.serversColumnCountry))
+                        if let countrySort {
+                            Image(systemName: countrySort ? "chevron.up" : "chevron.down")
+                                .font(.system(size: 8, weight: .bold))
+                                .accessibilityHidden(true)
+                        }
+                    }
+                }
+                .buttonStyle(.plain)
+                .help(L10n.text(.serversColumnCountryHelp))
+                .accessibilityIdentifier("countrySort")
+                .frame(width: Metrics.Column.country, alignment: .leading)
+            }
             Text(L10n.text(.serversColumnCID)).frame(width: Metrics.Column.cid, alignment: .leading)
             if showsInfo {
                 Text(L10n.text(.serversColumnInfo))
@@ -624,6 +659,9 @@ struct ServerRowView: View {
         HStack(spacing: Metrics.Column.gap) {
             marks.frame(width: Metrics.Column.marks, alignment: .leading)
             serverCell.frame(maxWidth: .infinity, alignment: .leading)
+            if showsInfo {
+                countryCell.frame(width: Metrics.Column.country, alignment: .leading)
+            }
             cidCell.frame(width: Metrics.Column.cid, alignment: .leading)
             if showsInfo {
                 infoCell.frame(width: Metrics.Column.info, alignment: .leading)
@@ -650,6 +688,16 @@ struct ServerRowView: View {
     }
 
     // MARK: Cells
+
+    /// §80 flag + ISO code, or `—` (spoken as "Unknown").
+    private var countryCell: some View {
+        Text(verbatim: ServerCountryDisplay.text(entry.country))
+            .font(TypeScale.body)
+            .foregroundStyle(entry.country == nil ? Palette.text3 : Palette.text)
+            .lineLimit(1)
+            .accessibilityLabel(entry.country.map { $0.uppercased() } ?? L10n.text(.serversCountryUnknown))
+            .accessibilityIdentifier("countryCell")
+    }
 
     private var marks: some View {
         HStack(spacing: 2) {
@@ -688,6 +736,7 @@ struct ServerRowView: View {
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 6) {
                     nameText
+                    rankBadge
                     badges
                 }
                 nameText
@@ -695,6 +744,22 @@ struct ServerRowView: View {
             addressLine
         }
         .help(showsInfo ? "" : infoText.map + " · " + infoText.meta)
+    }
+
+    /// §81.5 `#12` when GameTracker told a rank; no badge otherwise.
+    @ViewBuilder
+    private var rankBadge: some View {
+        if let text = entry.gameTracker?.rankBadge {
+            Text(verbatim: text)
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(Palette.text2)
+                .padding(.horizontal, 5)
+                .padding(.vertical, 1)
+                .background(Capsule().fill(Palette.inset))
+                .help(L10n.text(.gtRank) + ": " + (entry.gameTracker?.rankText ?? text))
+                .accessibilityLabel(L10n.text(.gtRank) + " " + text)
+                .accessibilityIdentifier("gtRankBadge")
+        }
     }
 
     private var nameText: some View {
@@ -909,6 +974,7 @@ struct ServerRowView: View {
         } else {
             Button(L10n.text(.serverDetails), action: actions.details)
         }
+        Button(L10n.text(.serversCountryRefresh), action: actions.refreshCountry)
         Button(L10n.text(.shareCardCreate), action: actions.shareCard)
         Divider()
         Button(L10n.text(entry.favorite ? .serverFavoriteRemove : .serverFavoriteAdd), action: actions.toggleFavorite)

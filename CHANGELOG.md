@@ -5,6 +5,16 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.28.0] - 2026-11-28
+
+### Added
+- **Server country** (spec §80): the server list has a sortable **Country** column (flag emoji + ISO code, `—` when unknown) and a **Refresh Country** row menu item. The country comes from the GameTracker server page (`/images/flags/<cc>.gif`), is stored with the server (`country`, `countryCheckedAt`) and is never guessed. A failed lookup (timeout, HTTP error, no flag) is just "unknown": adding a server always completes.
+- **GameTracker facts** (spec §81): one cached request per server also reads the rank and percentile, the last scan time, current players / maximum, bots, the monthly average, the **Server Manager**, the clan (name and URL) and the 160×120 map image. The server list shows a small rank badge (`#12`, only when GameTracker has a rank); the details panel has a **GameTracker** section (rank `#12 · %97`, relative last scan time, `9/32`, bots, monthly average, Server Manager with **Copy**, clan, map image, **Open GameTracker page**, **Refresh**, a loading skeleton and an "unavailable" line).
+- **When it is asked**: when a server is added (app and CLI; `--no-country` skips it) and when the details panel is first opened — best effort, never blocking, at most one request at a time, cached for 7 days; **Refresh** and `servers refresh-country` / `servers gt --refresh` ask again. There is no background scan and no timer.
+- **One switch** in Settings (`gametrackerEnabled`, on by default; the older `countryLookupEnabled` value migrates) with the note that the server address is sent to gametracker.com. Off means no request at all; stored values stay. Only GET, no cookies, nothing about players, SteamID or your IP is stored.
+- **CLI**: `servers add … [--no-country]`, `servers refresh-country <host:port|index> | --all`, `servers gt <host:port|index> [--refresh] [--json]`; `servers list --json` shows `country`, `countryCheckedAt`, `gameTracker`, `gameTrackerCheckedAt`.
+- 20 new localization keys (`servers.column.country*`, `servers.country.*`, `settings.countryLookup*`, `gt.*`); the two settings texts name GameTracker.
+
 ## [2.27.2] - 2026-11-27
 
 ### Fixed
