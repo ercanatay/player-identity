@@ -61,6 +61,9 @@ struct GeneralSettingsView: View {
         SettingsSection(title: L10n.text(.settingsSectionBanChecks)) {
             SettingsSwitchRow(title: L10n.text(.settingsBanCheckAuto), caption: L10n.text(.settingsBanCheckCaption),
                               isOn: $model.banCheckEnabled, identifier: "settingsBanCheck")
+            SettingsDivider()
+            SettingsSwitchRow(title: L10n.text(.settingsCountryLookup), caption: L10n.text(.settingsCountryLookupCaption),
+                              isOn: $model.gameTrackerEnabled, identifier: "settingsGameTracker")
         }
     }
 

@@ -145,6 +145,8 @@ enum Metrics {
         /// Two 24 pt switches + 2 pt gap.
         static let marks: CGFloat = 50
         static let cid: CGFloat = 150
+        /// §80 flag + ISO code (`🇹🇷 TR`).
+        static let country: CGFloat = 72
         static let info: CGFloat = 112
         static let ban: CGFloat = 196
         static let menu: CGFloat = 24

@@ -91,6 +91,8 @@ struct ServerDetailSheet: View {
                     Divider()
                     ServerDetailsSection(model: model, serverID: serverID)
                     Divider()
+                    GameTrackerSection(model: model, serverID: serverID)
+                    Divider()
                     RconConsoleSection(model: model, serverID: serverID)
                     Divider()
                     watchSection

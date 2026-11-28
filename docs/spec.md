@@ -610,7 +610,7 @@ Olası nedenler sırayla gösterilir:
 Bu durumda otomatik çözüm önerilmez; itiraz metni + sunucu sayfası verilir.
 
 ### 17.9.4 İletişim kanalı
-- Sunucu sayfası bağlantısı: `https://www.gametracker.com/server_info/<host>:<port>/` — sayfada **Server Manager** adı listelenir (ör. Example Server için `TestPlayerTwo`). Uygulama bu bağlantıyı "Yöneticiye ulaş" olarak açar; sayfa içeriğini kazımaz.
+- Sunucu sayfası bağlantısı: `https://www.gametracker.com/server_info/<host>:<port>/` — sayfada **Server Manager** adı listelenir (ör. Example Server için `example_manager`). Uygulama bu bağlantıyı "Yöneticiye ulaş" olarak açar; sayfa içeriğini kazımaz.
 - İtiraz metni panoya kopyalanır; kullanıcı GameTracker yorumu/Discord/Telegram üzerinden gönderir.
 
 ### 17.9.5 Ek kabul kriterleri
@@ -2181,3 +2181,113 @@ Aşağıdakilerden biri doğruysa broker **bayat** sayılır:
 5. Yeniden başlatma hatası kullanıcıya gösterilir; uygulama çökmez.
 6. §76–§78 kuralları korunur (oyun cfg’sine yazma yok, her bağlantı seçiminde onay, yalnız kendi broker’ını kapatma).
 7. Mevcut testler + yeni testler geçer; l10n parity ve `sync-spec.sh --check` yeşil.
+
+## 80. Sunucu ülkesi (GameTracker’dan otomatik) — v5.7, uygulama 2.28.0 build 59
+
+### 80.1 Amaç
+Sunucu listesinde **ülke kolonu** göster; ülke bilgisini **GameTracker**’dan otomatik al. Kullanıcı elle girmesin.
+
+### 80.2 Veri modeli
+- `ServerEntry.country: String?` — ISO 3166-1 alpha-2, **küçük harf** (`tr`, `de`, `us`).
+- `ServerEntry.countryCheckedAt: Date?` — son başarılı sorgu zamanı.
+- Profil dosyasında saklanır; bilinmiyorsa `nil` (uydurma değer yazılmaz).
+
+### 80.3 Kaynak ve sorgu
+- Kaynak: `https://www.gametracker.com/server_info/<host>:<port>/` (tek sunucu sayfası).
+- Ayrıştırma: sayfadaki `/images/flags/<cc>.gif` yolundan **iki harfli ülke kodu**; yoksa `nil`.
+- Zaman aşımı 10 sn; HTTP hatası/ağ yok/aşırı yük → **`nil`** (çökme yok, kullanıcıya hata fırlatılmaz; yalnız “bilinmiyor”).
+- Yalnız **GET**; çerez/gövde gönderilmez; kimlik bilgisi yok.
+- Host adı URL için yüzde-kodlanır; IPv6 köşeli parantezle.
+
+### 80.4 Ne zaman sorgulanır
+1. **Sunucu eklerken** (`servers add` / arayüzden ekleme): otomatik, **en iyi çaba**; başarısız olursa ekleme yine tamamlanır ve ülke `nil` kalır. `--no-country` ile kapatılabilir.
+2. **Açık istek:** `servers refresh-country <host:port|index>` veya `--all`; önbellek yaşına bakmadan yeniden sorgular.
+3. **Otomatik tazeleme önbelleği:** otomatik akışta son başarılı sorgudan **7 gün** geçmeden yeniden sorgulanmaz.
+4. **Arka plan yok:** uygulama açılışında toplu sorgu yapılmaz; periyodik zamanlayıcı yok.
+
+### 80.5 Gizlilik
+- Ülke sorgusu, sunucu adresini **gametracker.com**’a gönderir. Ayarlar’da **açma/kapama** anahtarı (`countryLookupEnabled`, varsayılan **açık**) ve tek satır açıklama bulunur.
+- Kapalıyken hiçbir istek yapılmaz; mevcut `country` değerleri korunur.
+- Bu özellik **yalnız** ülke kodunu alır; oyuncu adı/SteamID/IP toplanmaz, saklanmaz.
+
+### 80.6 Arayüz
+- Sunucu tablosuna **“Ülke”** kolonu: bayrak emoji + ISO kodu (ör. `🇹🇷 TR`); bilinmiyorsa `—`.
+- Kolon **sıralanabilir** (ülke koduna göre); varsayılan sıralama değişmez.
+- Sunucu satırı menüsünde **“Ülkeyi yenile”**.
+- Dar pencerede kolon gizlenebilir (mevcut kolon davranışıyla tutarlı).
+
+### 80.7 CLI
+- `servers add <host:port> [--label <text>] [--group <name>] [--watch] [--no-country]`
+- `servers refresh-country <host:port|index> [--all] [--json]`
+- `servers list --json` çıktısında `country` ve `countryCheckedAt` alanları.
+
+### 80.8 Kabul kriterleri ve testler
+1. Ayrıştırıcı: gerçek sayfa örneğinden `tr`/`de`/`us` kodlarını çıkarır; bayrak yoksa `nil`.
+2. Ağ hatası/zaman aşımı → `nil`, çökme yok; ekleme akışı tamamlanır.
+3. `--no-country` ile istek yapılmaz (test: sahte fetcher çağrılmadı).
+4. 7 gün önbellek: taze kayıt yeniden sorgulanmaz; `refresh-country` her zaman sorgular.
+5. `countryLookupEnabled=false` iken hiçbir istek yok.
+6. Arayüz: kolon başlığı ve bilinmeyen değer doğru; sıralama çalışır.
+7. Testlerde **gerçek ağ yok** (enjekte edilebilir fetcher); tüm testler geçer.
+8. l10n: “Ülke”/“Country” ve “Bilinmiyor”/“Unknown” anahtarları 26 dilde; parity yeşil.
+9. `sync-spec.sh --check` yeşil; sunucu adresi/SteamID gibi kişisel veri repoda yok.
+
+## 81. GameTracker bilgileri (sıralama, canlılık, iletişim) — v5.7, uygulama 2.28.0 build 59
+
+### 81.1 Amaç
+Sunucu detayında **GameTracker**’dan tek istekle alınan, işe yarar bilgileri göster: sıralama, son tarama (canlılık), aylık ortalama oyuncu, bot sayısı, **Server Manager / Clan** (iletişim) ve harita görseli.
+
+### 81.2 Kaynak ve ayrıştırma
+Tek sayfa: `https://www.gametracker.com/server_info/<host>:<port>/` (10 sn timeout, yalnız GET).
+Ayrıştırılacak alanlar (etiket tabanlı, sayfa dili İngilizce):
+| Alan | Örnek | Kural |
+|---|---|---|
+| Sıra | `12th (` + `97th Percentile` | sayı + yüzdelik; yoksa `nil` |
+| Son tarama | `Last scanned 2 minutes 9 seconds ago` | metin + yaklaşık zaman; yoksa `nil` |
+| Oyuncu | `Current Players: 9 / 32` | mevcut/max |
+| Bot | `Current Bots: 0` | sayı |
+| Aylık ortalama | `Average (past month): 7` | sayı |
+| Server Manager | `example_manager` | metin (varsa “claim server” bağlantısı yok sayılır) |
+| Clan | `Clan:` + `URL:` | ad + URL (varsa) |
+| Harita görseli | `//image.gametracker.com/images/maps/160x120/<map>.jpg` | A2S harita adından üretilir; `nomap.jpg` ise yer tutucu |
+
+- Ayrıştırma **savunmacı**: eksik alan → `nil`; HTML değişimi çökme yaratmaz.
+- Sayfa dili/para birimi bağımlılığı yok; etiketler İngilizce sabittir.
+
+### 81.3 Önbellek ve zamanlama
+- `ServerEntry.gameTracker: GameTrackerInfo?` + `gameTrackerCheckedAt: Date?`.
+- Otomatik: sunucu eklerken ve detay paneli ilk açıldığında **en iyi çaba**; **7 gün** önbellek.
+- Elle: `servers gt <host:port|index> --refresh` veya paneldeki **“Yenile”**; önbelleği yok sayar.
+- **Arka plan toplu tarama yok**; aynı anda en fazla 1 istek.
+
+### 81.4 Gizlilik ve ayar
+- Ülke (§80) ve GameTracker bilgisi **aynı ayarla** yönetilir: `gametrackerEnabled` (varsayılan **açık**; eski `countryLookupEnabled` varsa göç ettirilir).
+- Kapalıyken hiç istek yapılmaz; mevcut değerler korunur.
+- Panelde tek satır: “Sunucu adresi gametracker.com’a gönderilir.” + sayfayı açma bağlantısı.
+- Yalnız bu alanlar saklanır; oyuncu adları/SteamID/IP saklanmaz.
+
+### 81.5 Arayüz
+- **Sunucu listesi:** sıra varsa küçük rozet (`#12`); yoksa rozet yok. (Sıralama kolonu eklenmez; mevcut düzen bozulmaz.)
+- **Detay paneli → “GameTracker” bölümü:**
+  - Sıra: `#12 · %97` (varsa)
+  - Son tarama: “2 dk önce” (yerelleştirilmiş göreli zaman)
+  - Oyuncu: `9/32` · Bot: `0` · Aylık ort.: `7`
+  - **Server Manager:** ad + **Kopyala** düğmesi; varsa Clan adı + URL bağlantısı
+  - **Harita görseli:** 160×120, yüklenemezse yer tutucu
+  - **“GameTracker sayfasını aç”** bağlantısı
+- Yükleniyor/hata durumları: iskelet gösterim + “bilgi alınamadı” (ban/bağlantı sorunundan bağımsız).
+
+### 81.6 CLI
+- `servers gt <host:port|index> [--refresh] [--json]` → alanlar JSON’da.
+- `servers list --json` → `gameTracker` ve `country` alanları.
+
+### 81.7 Kabul kriterleri ve testler
+1. Ayrıştırıcı: gerçek sayfa örneğinden sıra/yüzdelik, son tarama, oyuncu/bot/ortalama, manager, clan alanlarını çıkarır.
+2. Eksik alan/HTML değişimi → `nil`, çökme yok.
+3. 7 gün önbellek; `--refresh` her zaman sorgular.
+4. `gametrackerEnabled=false` → istek yok; eski anahtar göçü çalışır.
+5. Harita görseli URL’si A2S haritasından üretilir; `nomap` → yer tutucu.
+6. UI: rozet yalnız sıra varsa; detay bölümü alanları doğru; Kopyala çalışır.
+7. Testlerde gerçek ağ yok (enjekte fetcher); tüm testler geçer.
+8. l10n: yeni etiketler (“GameTracker”, “Server Manager”, “Last scanned”, “Average”, “Bots”, “Copy”, “Open GameTracker page”, “unavailable”) 26 dilde; parity yeşil.
+9. `sync-spec.sh --check` yeşil; repoda sunucu adresi/SteamID yok.

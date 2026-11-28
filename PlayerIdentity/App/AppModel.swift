@@ -47,6 +47,8 @@ struct AppDependencies {
     var steamSleep: @Sendable (TimeInterval) async -> Void = { try? await Task.sleep(for: .seconds($0)) }
     /// §79: watch the Steam client's quit / launch (NSWorkspace); off in tests (they call the handlers).
     var observesSteamLifecycle = false
+    /// §80/§81: GameTracker lookup of country and server information (the default makes no request).
+    var gameTrackerFetcher: any GameTrackerFetching = UnavailableGameTrackerFetcher()
     /// §30: launch at login; `nil` = not available (tests inject a fake).
     var loginItem: (any LoginItemControlling)? = nil
     /// §40: opens the ban list page in the browser (the default opens nothing).
@@ -148,6 +150,7 @@ struct AppDependencies {
         deps.steamBrokerEnvironment = SystemSteamBrokerEnvironment()
         deps.steamBrokerControl = SystemSteamBrokerProcessControl()
         deps.observesSteamLifecycle = true
+        deps.gameTrackerFetcher = GameTrackerFetcher()
         deps.engineInstallerFactory = { EngineInstaller.live(environment: $0) }
         return deps
     }
@@ -191,6 +194,11 @@ final class AppModel {
     /// Settings > "Ban check" (on by default, stored in UserDefaults). When off, no ban packets are sent.
     var banCheckEnabled: Bool {
         didSet { deps.defaults.set(banCheckEnabled, forKey: Self.banCheckDefaultsKey) }
+    }
+    /// §80/§81 Settings: use gametracker.com for the country and the server information (on by default; the §80 key
+    /// migrates). Off: no request is ever made; stored values are kept.
+    var gameTrackerEnabled: Bool {
+        didSet { deps.defaults.set(gameTrackerEnabled, forKey: GameTrackerSettings.key) }
     }
     /// §49.3 Settings > General > Data > "Automatic backups" (on by default).
     var autoBackupEnabled: Bool {
@@ -505,6 +513,7 @@ final class AppModel {
         selectedGamedir = list.active.preferredGamedir
         servers = snapshot?.servers ?? []
         banCheckEnabled = dependencies.defaults.object(forKey: Self.banCheckDefaultsKey) as? Bool ?? true
+        gameTrackerEnabled = GameTrackerSettings.isEnabled(dependencies.defaults)
         notificationsEnabled = dependencies.defaults.object(forKey: DefaultsKey.notificationsEnabled) as? Bool ?? true
         autoBackupEnabled = dependencies.defaults.object(forKey: DefaultsKey.autoBackupEnabled) as? Bool ?? true
         let defaults = dependencies.defaults
@@ -1272,6 +1281,7 @@ final class AppModel {
         markEdited()
         reevaluate()
         resolveIfNeeded(draft.trimmedHost)
+        if let added = servers.last { lookupGameTracker(for: added.id, force: false) }
     }
 
     /// §50: adds the imported candidates (label = host); entries that already exist (host + port) are skipped.
@@ -1293,8 +1303,81 @@ final class AppModel {
         servers.append(contentsOf: added)
         markEdited()
         reevaluate()
-        for entry in added { resolveIfNeeded(entry.host) }
+        for entry in added {
+            resolveIfNeeded(entry.host)
+            lookupGameTracker(for: entry.id, force: false)
+        }
         return added.count
+    }
+
+    // MARK: §80/§81 GameTracker
+
+    /// Rows being read now / rows whose last read failed (the panel shows the skeleton / "unavailable").
+    private(set) var gameTrackerLoading: Set<UUID> = []
+    private(set) var gameTrackerFailed: Set<UUID> = []
+    /// A failed automatic lookup is not repeated for a while (no loop while a panel is open).
+    @ObservationIgnored private var gameTrackerRetryAfter: [UUID: Date] = [:]
+    static let gameTrackerRetryDelay: TimeInterval = 5 * 60
+
+    /// Best effort and non-blocking: reads the GameTracker page of the row once (country + information). Never
+    /// throws. The automatic flow honours the 7-day cache; `force` (row menu, panel "Refresh") does not. Off → no
+    /// request at all. A failed lookup leaves the stored values untouched.
+    @discardableResult
+    func lookupGameTracker(for id: UUID, force: Bool) -> Task<Void, Never>? {
+        guard gameTrackerEnabled, !gameTrackerLoading.contains(id), let entry = servers.first(where: { $0.id == id }),
+              ServerCountryPolicy.shouldQuery(entry, now: deps.now(), force: force) else { return nil }
+        if !force, let retry = gameTrackerRetryAfter[id], deps.now() < retry { return nil }
+        let fetcher = deps.gameTrackerFetcher
+        gameTrackerLoading.insert(id)
+        return Task {
+            let page = await fetcher.fetch(host: entry.host, port: entry.port)
+            gameTrackerLoading.remove(id)
+            if let page, applyGameTracker(page, for: id, host: entry.host, port: entry.port) {
+                gameTrackerFailed.remove(id)
+                gameTrackerRetryAfter[id] = nil
+            } else {
+                gameTrackerFailed.insert(id)
+                gameTrackerRetryAfter[id] = deps.now().addingTimeInterval(Self.gameTrackerRetryDelay)
+            }
+        }
+    }
+
+    /// §81.5 "Copy" of the server manager name; `false` when there is none or the clipboard did not take it.
+    @discardableResult
+    func copyGameTrackerManager(for id: UUID) -> Bool {
+        guard let manager = servers.first(where: { $0.id == id })?.gameTracker?.serverManager, !manager.isEmpty else { return false }
+        return deps.pasteboard.write(manager)
+    }
+
+    /// Stores what the page told, if the row is still the same server; the saved record gets it the same way as other
+    /// bookkeeping (not an unsaved change). `false` when the page told nothing.
+    private func applyGameTracker(_ page: GameTrackerPage, for id: UUID, host: String, port: Int) -> Bool {
+        guard page.country != nil || page.info != nil else { return false }
+        guard let index = servers.firstIndex(where: { $0.id == id }), servers[index].host == host,
+              servers[index].port == port else { return true }
+        let now = deps.now()
+        if let country = page.country {
+            servers[index].country = country
+            servers[index].countryCheckedAt = now
+        }
+        if let info = page.info {
+            servers[index].gameTracker = info
+            servers[index].gameTrackerCheckedAt = now
+        }
+        let current = servers[index]
+        guard var saved = snapshotState.snapshot,
+              let savedIndex = saved.servers.firstIndex(where: { $0.id == id && $0.host == host && $0.port == port }) else { return true }
+        saved.servers[savedIndex].country = current.country
+        saved.servers[savedIndex].countryCheckedAt = current.countryCheckedAt
+        saved.servers[savedIndex].gameTracker = current.gameTracker
+        saved.servers[savedIndex].gameTrackerCheckedAt = current.gameTrackerCheckedAt
+        do {
+            try deps.snapshotStore.save(saved)
+            snapshotState = .loaded(saved)
+        } catch {
+            logError(.serverProtocol, "gameTrackerRecord: \(error.localizedDescription)")
+        }
+        return true
     }
 
     // MARK: §53 playeridentity:// links

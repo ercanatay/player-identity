@@ -63,6 +63,8 @@ struct CLIContext: Sendable {
     var gameAppLocator = GameAppLocator()
     var gameLaunchRunner: any GameLaunchRunning = ProcessGameLaunchRunner()
     var steamBrokerEnvironment: any SteamBrokerEnvironment = SystemSteamBrokerEnvironment()
+    /// §80/§81 `servers add` / `refresh-country` / `gt`: the GameTracker lookup (tests pass a fake; no real network).
+    var gameTrackerFetcher: any GameTrackerFetching = UnavailableGameTrackerFetcher()
 
     /// `profile.json` read by `status` (and for the identity/name defaults); `PLAYERIDENTITYCTL_SNAPSHOT` overrides it.
     var snapshotURL: URL {
@@ -88,7 +90,8 @@ struct CLIContext: Sendable {
                    udpTransport: BSDUDPTransport(),
                    now: { Date() },
                    executableURL: bundle.executableURL,
-                   prompt: .terminal)
+                   prompt: .terminal,
+                   gameTrackerFetcher: GameTrackerFetcher())
     }
 }
 
@@ -105,7 +108,11 @@ enum CLICommand: Sendable, Equatable {
     case backup(out: String?, json: Bool)
     case restore(path: String, yes: Bool, json: Bool)
     case serversList(json: Bool)
-    case serversAdd(entry: String, label: String?, group: String?, watch: Bool, json: Bool)
+    case serversAdd(entry: String, label: String?, group: String?, watch: Bool, json: Bool, noCountry: Bool = false)
+    /// §80 `servers refresh-country <host:port|index> [--all]`; with `--all` there is no target.
+    case serversRefreshCountry(target: String?, all: Bool, json: Bool)
+    /// §81 `servers gt <host:port|index> [--refresh] [--json]`.
+    case serversGameTracker(target: String, refresh: Bool, json: Bool)
     case serversRemove(target: String, yes: Bool, json: Bool)
     case diagnostics(out: String?, json: Bool)
     // §67.1 diagnosis commands (CLIDiagnose.swift).
@@ -163,7 +170,7 @@ enum CLIParser {
             }
             switch name {
             case "--json", "--version", "--help", "-h", "--no-metrics", "--check", "--install", "--yes", "--watch",
-                 "--fail-on-ban", "--unmasked", "--macos-identity":
+                 "--fail-on-ban", "--unmasked", "--macos-identity", "--no-country", "--all", "--refresh":
                 guard inlineValue == nil else { return .failure(CLIUsageError(message: "\(name) takes no value")) }
                 flags.insert(name == "-h" ? "--help" : name)
             case "--raw-id", "--cid", "--timeout", "--app", "--out", "--label", "--group", "--days", "--confirm", "--server",
@@ -197,6 +204,9 @@ enum CLIParser {
         if flags.contains("--yes"), !["update", "restore", "servers", "engine", "join"].contains(command) {
             return .failure(CLIUsageError(message: "--yes is only valid for update, restore, servers remove, "
                                           + "engine install-compatible and join"))
+        }
+        if let flag = ["--no-country", "--all", "--refresh"].first(where: flags.contains), command != "servers" {
+            return .failure(CLIUsageError(message: "\(flag) is only valid for servers"))
         }
         if flags.contains("--watch"), command != "servers" {
             return .failure(CLIUsageError(message: "--watch is only valid for servers add"))
@@ -330,7 +340,9 @@ enum CLIParser {
     /// `servers list | add <host:port> [--label] [--group] [--watch] | remove <host:port|index> [--yes]`.
     private static func parseServers(_ rest: [String], options: [String: String], flags: Set<String>,
                                      json: Bool) -> Result<CLICommand, CLIUsageError> {
-        guard let action = rest.first else { return .failure(CLIUsageError(message: "servers needs list, add or remove")) }
+        guard let action = rest.first else {
+            return .failure(CLIUsageError(message: "servers needs list, add, remove, refresh-country or gt"))
+        }
         let arguments = Array(rest.dropFirst())
         func allow(_ allowed: Set<String>) -> CLIUsageError? {
             options.keys.first { !allowed.contains($0) }
@@ -338,6 +350,14 @@ enum CLIParser {
         }
         let yes = flags.contains("--yes")
         let watch = flags.contains("--watch")
+        let noCountry = flags.contains("--no-country")
+        let all = flags.contains("--all")
+        let refresh = flags.contains("--refresh")
+        if refresh, action != "gt" { return .failure(CLIUsageError(message: "--refresh is only valid for servers gt")) }
+        if noCountry, action != "add" { return .failure(CLIUsageError(message: "--no-country is only valid for servers add")) }
+        if all, action != "refresh-country" {
+            return .failure(CLIUsageError(message: "--all is only valid for servers refresh-country"))
+        }
         switch action {
         case "list":
             if let error = allow([]) { return .failure(error) }
@@ -354,7 +374,27 @@ enum CLIParser {
                 options[name].map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.flatMap { $0.isEmpty ? nil : $0 }
             }
             return .success(.serversAdd(entry: arguments[0], label: value("--label"), group: value("--group"), watch: watch,
-                                        json: json))
+                                        json: json, noCountry: noCountry))
+        case "gt":
+            if let error = allow([]) { return .failure(error) }
+            if yes || watch { return .failure(CLIUsageError(message: "servers gt takes no --yes or --watch")) }
+            guard arguments.count == 1, !arguments[0].trimmingCharacters(in: .whitespaces).isEmpty else {
+                return .failure(CLIUsageError(message: "servers gt needs exactly one <host:port|index>"))
+            }
+            return .success(.serversGameTracker(target: arguments[0], refresh: refresh, json: json))
+        case "refresh-country":
+            if let error = allow([]) { return .failure(error) }
+            if yes || watch { return .failure(CLIUsageError(message: "servers refresh-country takes no --yes or --watch")) }
+            if all {
+                guard arguments.isEmpty else {
+                    return .failure(CLIUsageError(message: "servers refresh-country --all takes no <host:port|index>"))
+                }
+                return .success(.serversRefreshCountry(target: nil, all: true, json: json))
+            }
+            guard arguments.count == 1, !arguments[0].trimmingCharacters(in: .whitespaces).isEmpty else {
+                return .failure(CLIUsageError(message: "servers refresh-country needs exactly one <host:port|index> or --all"))
+            }
+            return .success(.serversRefreshCountry(target: arguments[0], all: false, json: json))
         case "remove":
             if let error = allow([]) { return .failure(error) }
             if watch { return .failure(CLIUsageError(message: "--watch is only valid for servers add")) }
@@ -363,7 +403,7 @@ enum CLIParser {
             }
             return .success(.serversRemove(target: arguments[0], yes: yes, json: json))
         default:
-            return .failure(CLIUsageError(message: "unknown servers action \(action) (list, add or remove)"))
+            return .failure(CLIUsageError(message: "unknown servers action \(action) (list, add, remove, refresh-country or gt)"))
         }
     }
 
@@ -538,9 +578,15 @@ enum CLIRunner {
       restore <zip> [--yes] [--json]                         validate a backup, back up the current data
                                                              (backups/pre-restore-*.zip), then restore it
       servers list [--json]                                  servers of the saved record (with index)
-      servers add <host:port> [--label <text>] [--group <name>] [--watch] [--json]
-                                                             add a server to the saved record
+      servers add <host:port> [--label <text>] [--group <name>] [--watch] [--no-country] [--json]
+                                                             add a server to the saved record; its country is
+                                                             looked up at gametracker.com unless --no-country
       servers remove <host:port|index> [--yes] [--json]      remove a server from the saved record
+      servers gt <host:port|index> [--refresh] [--json]      GameTracker facts (rank, last scan, players, bots,
+                                                             monthly average, server manager, clan); cached
+                                                             7 days, --refresh asks again
+      servers refresh-country <host:port|index> [--json]     look up the country again (ignores the cache);
+      servers refresh-country --all [--json]                 --all: every server; lookup setting must be on
       diagnostics [--out <path>] [--json]                    redacted diagnostics ZIP; default
                                                              ~/Documents/PlayerIdentity-diagnostics-<time>.zip
       diagnose <host:port|index> [--timeout 5] [--json] [--fail-on-ban] [--confirm]
@@ -636,8 +682,13 @@ enum CLIRunner {
             return restore(path: path, yes: yes, json: json, context: context)
         case .serversList(let json):
             return serversList(json: json, context: context)
-        case .serversAdd(let entry, let label, let group, let watch, let json):
-            return serversAdd(entry: entry, label: label, group: group, watch: watch, json: json, context: context)
+        case .serversAdd(let entry, let label, let group, let watch, let json, let noCountry):
+            return await serversAdd(entry: entry, label: label, group: group, watch: watch, json: json,
+                                    noCountry: noCountry, context: context)
+        case .serversGameTracker(let target, let refresh, let json):
+            return await serversGameTracker(target: target, refresh: refresh, json: json, context: context)
+        case .serversRefreshCountry(let target, let all, let json):
+            return await serversRefreshCountry(target: target, all: all, json: json, context: context)
         case .serversRemove(let target, let yes, let json):
             return serversRemove(target: target, yes: yes, json: json, context: context)
         case .diagnostics(let out, let json):

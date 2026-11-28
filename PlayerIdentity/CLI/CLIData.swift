@@ -150,8 +150,32 @@ extension CLIRunner {
         return CLIResult(exitCode: CLIExit.ok, stdout: lines.joined(separator: "\n") + "\n", stderr: "")
     }
 
-    static func serversAdd(entry text: String, label: String?, group: String?, watch: Bool, json: Bool,
-                           context: CLIContext) -> CLIResult {
+    /// §80/§81 the GameTracker switch of the app (UserDefaults; default on; the older §80 key migrates).
+    static func gameTrackerEnabled(context: CLIContext) -> Bool {
+        UserDefaults(suiteName: context.defaultsSuite).map(GameTrackerSettings.isEnabled) ?? true
+    }
+
+    /// Stores what a page told into the entry (a failed or empty read changes nothing).
+    static func apply(_ page: GameTrackerPage?, to entry: inout ServerEntry, at date: Date) -> Bool {
+        guard let page, page.country != nil || page.info != nil else { return false }
+        if let country = page.country { entry.country = country; entry.countryCheckedAt = date }
+        if let info = page.info { entry.gameTracker = info; entry.gameTrackerCheckedAt = date }
+        return true
+    }
+
+    static func gameTrackerJSON(_ info: GameTrackerInfo?) -> Any {
+        guard let info else { return NSNull() }
+        return ["rank": info.rank ?? NSNull(), "percentile": info.percentile ?? NSNull(),
+                "lastScannedText": info.lastScannedText ?? NSNull(),
+                "lastScannedAt": info.lastScannedAt.map(iso) ?? NSNull(), "players": info.players ?? NSNull(),
+                "maxPlayers": info.maxPlayers ?? NSNull(), "bots": info.bots ?? NSNull(),
+                "monthlyAverage": info.monthlyAverage ?? NSNull(), "serverManager": info.serverManager ?? NSNull(),
+                "clanName": info.clanName ?? NSNull(), "clanURL": info.clanURL?.absoluteString ?? NSNull(),
+                "mapImageURL": info.mapImageURL?.absoluteString ?? NSNull(), "pageURL": info.pageURL.absoluteString] as [String: Any]
+    }
+
+    static func serversAdd(entry text: String, label: String?, group: String?, watch: Bool, json: Bool, noCountry: Bool,
+                           context: CLIContext) async -> CLIResult {
         var snapshot: Snapshot
         switch loadRecord(command: "servers", json: json, context: context) {
         case .success(let value): snapshot = value
@@ -169,9 +193,15 @@ extension CLIRunner {
             return failure("alreadyExists", "\(candidate.id) is already in the list (index \(index + 1))",
                            command: "servers", json: json, code: CLIExit.notFound)
         }
-        let entry = ServerEntry(label: label ?? candidate.label, host: candidate.host, port: candidate.port,
+        var entry = ServerEntry(label: label ?? candidate.label, host: candidate.host, port: candidate.port,
                                 group: ServerOrganization.resolveGroup(group, existing: ServerOrganization.groups(snapshot.servers)),
                                 order: ServerOrganization.nextOrder(snapshot.servers), watch: watch)
+        // §80 best effort: a failed lookup never stops the add (the country stays unknown); `--no-country` and the
+        // app's switch both mean no request at all.
+        if !noCountry, gameTrackerEnabled(context: context) {
+            _ = apply(await context.gameTrackerFetcher.fetch(host: entry.host, port: entry.port), to: &entry,
+                      at: context.now())
+        }
         snapshot.servers.append(entry)
         let backup: URL?
         switch saveRecord(snapshot, command: "servers", json: json, context: context) {
@@ -189,6 +219,151 @@ extension CLIRunner {
                          stdout: "added \(snapshot.servers.count)  \(entry.label)  \(address(entry))\n"
                              + "reopen Cybokron Player Identity if it is running\n",
                          stderr: "")
+    }
+
+    /// §80 `servers refresh-country <host:port|index> | --all`: always queries (the 7-day cache applies only to the
+    /// app's automatic flow). A failed lookup leaves the stored country untouched.
+    static func serversRefreshCountry(target: String?, all: Bool, json: Bool, context: CLIContext) async -> CLIResult {
+        var snapshot: Snapshot
+        switch loadRecord(command: "servers", json: json, context: context) {
+        case .success(let value): snapshot = value
+        case .failure(let failure): return failure.result
+        }
+        guard gameTrackerEnabled(context: context) else {
+            return failure("countryLookupDisabled", "GameTracker is switched off in Settings; nothing was sent",
+                           command: "servers", json: json, code: CLIExit.usage)
+        }
+        var indices: [Int]
+        if all {
+            indices = Array(snapshot.servers.indices)
+        } else {
+            let trimmed = (target ?? "").trimmingCharacters(in: .whitespaces)
+            if !trimmed.isEmpty, trimmed.allSatisfy({ $0.isASCII && $0.isNumber }) {
+                guard let number = Int(trimmed), number >= 1, number <= snapshot.servers.count else {
+                    return failure("serverNotFound", "no server with index \(trimmed) (the list has \(snapshot.servers.count))",
+                                   command: "servers", json: json, code: CLIExit.notFound)
+                }
+                indices = [number - 1]
+            } else {
+                guard case .success(let candidate) = ServerURLImport.parseEntry(trimmed) else {
+                    return failure("invalidServer", "\(target ?? "") is neither an index nor a <host:port>",
+                                   command: "servers", json: json, code: CLIExit.usage)
+                }
+                indices = snapshot.servers.indices.filter { matches(snapshot.servers[$0], candidate) }
+                guard !indices.isEmpty else {
+                    return failure("serverNotFound", "\(candidate.id) is not in the list", command: "servers", json: json,
+                                   code: CLIExit.notFound)
+                }
+            }
+        }
+        var results: [[String: Any]] = []
+        var lines: [String] = []
+        var updated = 0
+        for index in indices {
+            let entry = snapshot.servers[index]
+            let page = await context.gameTrackerFetcher.fetch(host: entry.host, port: entry.port)
+            let code = page?.country
+            if apply(page, to: &snapshot.servers[index], at: context.now()) { updated += 1 }
+            results.append(["index": index + 1, "host": entry.host, "port": entry.port,
+                            "country": code ?? NSNull(), "updated": code != nil])
+            lines.append("\(index + 1)  \(address(entry))  " + (code.map { $0.uppercased() } ?? "unknown (lookup failed, kept: "
+                         + (entry.country?.uppercased() ?? "none") + ")"))
+        }
+        if !all, updated == 0 {
+            return failure("countryUnavailable", "no country could be read for \(address(snapshot.servers[indices[0]])) "
+                           + "(network error or the server is not on gametracker.com)", command: "servers", json: json)
+        }
+        var backup: URL?
+        if updated > 0 {
+            switch saveRecord(snapshot, command: "servers", json: json, context: context) {
+            case .success(let url): backup = url
+            case .failure(let failure): return failure.result
+            }
+        }
+        if json {
+            var object: [String: Any] = ["schemaVersion": CLIContext.jsonSchemaVersion, "command": "servers",
+                                         "action": "refresh-country", "snapshot": context.snapshotURL.path,
+                                         "results": results, "updated": updated,
+                                         "recordBackup": backup?.path ?? NSNull()]
+            if !all, let index = indices.first { object["server"] = serverJSON(snapshot.servers[index], index: index + 1) }
+            return success(json: object)
+        }
+        return CLIResult(exitCode: CLIExit.ok,
+                         stdout: lines.joined(separator: "\n") + "\n" + (updated > 0
+                             ? "reopen Cybokron Player Identity if it is running\n" : ""),
+                         stderr: "")
+    }
+
+    /// §81 `servers gt <host:port|index> [--refresh] [--json]`: the stored facts while they are younger than 7 days,
+    /// otherwise (or with `--refresh`) one new request. A failed request keeps what is stored.
+    static func serversGameTracker(target: String, refresh: Bool, json: Bool, context: CLIContext) async -> CLIResult {
+        var snapshot: Snapshot
+        switch loadRecord(command: "servers", json: json, context: context) {
+        case .success(let value): snapshot = value
+        case .failure(let failure): return failure.result
+        }
+        let trimmed = target.trimmingCharacters(in: .whitespaces)
+        let index: Int
+        if !trimmed.isEmpty, trimmed.allSatisfy({ $0.isASCII && $0.isNumber }) {
+            guard let number = Int(trimmed), number >= 1, number <= snapshot.servers.count else {
+                return failure("serverNotFound", "no server with index \(trimmed) (the list has \(snapshot.servers.count))",
+                               command: "servers", json: json, code: CLIExit.notFound)
+            }
+            index = number - 1
+        } else {
+            guard case .success(let candidate) = ServerURLImport.parseEntry(trimmed) else {
+                return failure("invalidServer", "\(target) is neither an index nor a <host:port>", command: "servers",
+                               json: json, code: CLIExit.usage)
+            }
+            let found = snapshot.servers.indices.filter { matches(snapshot.servers[$0], candidate) }
+            guard let first = found.first else {
+                return failure("serverNotFound", "\(candidate.id) is not in the list", command: "servers", json: json,
+                               code: CLIExit.notFound)
+            }
+            index = first
+        }
+        let entry = snapshot.servers[index]
+        let now = context.now()
+        var queried = false
+        var saved: URL?
+        if ServerCountryPolicy.shouldQuery(entry, now: now, force: refresh) || entry.gameTracker == nil {
+            guard gameTrackerEnabled(context: context) else {
+                if entry.gameTracker != nil { return gameTrackerResult(entry, index: index, queried: false, backup: nil, json: json) }
+                return failure("countryLookupDisabled", "GameTracker is switched off in Settings; nothing was sent",
+                               command: "servers", json: json, code: CLIExit.usage)
+            }
+            queried = true
+            let page = await context.gameTrackerFetcher.fetch(host: entry.host, port: entry.port)
+            guard apply(page, to: &snapshot.servers[index], at: now) else {
+                return failure("gameTrackerUnavailable", "no GameTracker information could be read for \(address(entry)) "
+                               + "(network error or the server is not on gametracker.com)", command: "servers", json: json)
+            }
+            switch saveRecord(snapshot, command: "servers", json: json, context: context) {
+            case .success(let url): saved = url
+            case .failure(let failure): return failure.result
+            }
+        }
+        return gameTrackerResult(snapshot.servers[index], index: index, queried: queried, backup: saved, json: json)
+    }
+
+    private static func gameTrackerResult(_ entry: ServerEntry, index: Int, queried: Bool, backup: URL?, json: Bool) -> CLIResult {
+        if json {
+            return success(json: ["schemaVersion": CLIContext.jsonSchemaVersion, "command": "servers", "action": "gt",
+                                  "queried": queried, "server": serverJSON(entry, index: index + 1),
+                                  "gameTracker": gameTrackerJSON(entry.gameTracker),
+                                  "country": entry.country ?? NSNull(), "recordBackup": backup?.path ?? NSNull()])
+        }
+        let info = entry.gameTracker
+        var lines = ["\(index + 1)  \(entry.label)  \(address(entry))" + (queried ? "" : "  (cached)")]
+        lines.append("country:         " + (entry.country?.uppercased() ?? "unknown"))
+        lines.append("rank:            " + (info?.rankText ?? "unknown"))
+        lines.append("last scanned:    " + (info?.lastScannedText ?? "unknown"))
+        lines.append("players:         " + (info?.playersText ?? "unknown") + "  bots: " + (info?.bots.map(String.init) ?? "-")
+                     + "  monthly average: " + (info?.monthlyAverage.map(String.init) ?? "-"))
+        lines.append("server manager:  " + (info?.serverManager ?? "-"))
+        if let clan = info?.clanName { lines.append("clan:            " + clan + (info?.clanURL.map { " " + $0.absoluteString } ?? "")) }
+        lines.append("page:            " + (info?.pageURL.absoluteString ?? "-"))
+        return CLIResult(exitCode: CLIExit.ok, stdout: lines.joined(separator: "\n") + "\n", stderr: "")
     }
 
     static func serversRemove(target: String, yes: Bool, json: Bool, context: CLIContext) -> CLIResult {
@@ -398,7 +573,10 @@ extension CLIRunner {
     private static func serverJSON(_ entry: ServerEntry, index: Int) -> [String: Any] {
         ["index": index, "id": entry.id.uuidString, "label": entry.label, "host": entry.host, "port": entry.port,
          "group": entry.group ?? NSNull(), "favorite": entry.favorite, "watch": entry.watch, "order": entry.order,
-         "cid": entry.cid, "ban": entry.banCheck?.status.rawValue ?? NSNull()]
+         "cid": entry.cid, "ban": entry.banCheck?.status.rawValue ?? NSNull(),
+         "country": entry.country ?? NSNull(), "countryCheckedAt": entry.countryCheckedAt.map(iso) ?? NSNull(),
+         "gameTracker": gameTrackerJSON(entry.gameTracker),
+         "gameTrackerCheckedAt": entry.gameTrackerCheckedAt.map(iso) ?? NSNull()]
     }
 
     private static func countsJSON(_ counts: FullBackupManifest.Counts) -> [String: Any] {
