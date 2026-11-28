@@ -2,8 +2,8 @@
 # `version` and `sha256` are updated by scripts/update-cask.sh from the release asset
 # (scripts/release.sh runs it after packaging; the release workflow commits the result).
 cask "player-identity" do
-  version "2.28.0"
-  sha256 "e07615481f3cf172bc580ab145dd20ed29fce1874436a3a7c43c799266bc7d2b"
+  version "2.29.0"
+  sha256 "50e199fe3846f2375b2997463111120bda98eeeb4403e286aea7886b5cfccbda"
 
   url "https://github.com/ercanatay/player-identity/releases/download/v#{version}/PlayerIdentity-#{version}-macos.zip"
   name "Cybokron Player Identity"
