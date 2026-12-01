@@ -36,9 +36,9 @@ folder (`profile.json`, history, metrics, updates).
 |---|---|
 | ![Main window — light](docs/screenshots/main-light.png) | ![Main window — dark](docs/screenshots/main-dark.png) |
 | **Server notifications** | **Ban matrix** |
-| ![Server notifications](docs/screenshots/server-notifications-light.png) | ![Ban matrix](docs/screenshots/ban-matrix-light.png) |
+| ![Server notifications](docs/screenshots/server-notifications-light.png) | ![Ban matrix](docs/screenshots/ban-matrix-dark.png) |
 | **History** | **Metrics** |
-| ![History](docs/screenshots/history-light.png) | ![Metrics](docs/screenshots/metrics-light.png) |
+| ![History](docs/screenshots/history-dark.png) | ![Metrics](docs/screenshots/metrics-light.png) |
 | **Settings (light)** | **Settings (dark)** |
 | ![Settings](docs/screenshots/settings-general-light.png) | ![Settings — dark](docs/screenshots/settings-general-dark.png) |
 | **Backup & restore** | **Updates** |
