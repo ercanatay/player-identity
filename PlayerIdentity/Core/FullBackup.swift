@@ -20,6 +20,9 @@ enum FullBackupFile: String, CaseIterable, Sendable {
     /// §85.5 connection quality and route test results (device specific: in the backup, not in the sync folder).
     case quality = "quality.jsonl"
     case routes = "routes.jsonl"
+    /// §91.8 the config sets and the config snapshots (`cfg-snapshots/` travels as one bundle entry).
+    case cfgSets = "cfg-sets.json"
+    case cfgSnapshots = "cfg-snapshots.json"
 
     var isLineBased: Bool { self == .history || self == .metrics || self == .quality || self == .routes }
 
@@ -31,6 +34,8 @@ enum FullBackupFile: String, CaseIterable, Sendable {
         case .watchState: return paths.watchStateFile
         case .quality: return paths.qualityFile
         case .routes: return paths.routesFile
+        case .cfgSets: return paths.cfgSetsFile
+        case .cfgSnapshots: return paths.cfgSnapshotsDirectory
         }
     }
 }
@@ -135,6 +140,11 @@ struct FullBackupContent: Sendable {
         for file in FullBackupFile.allCases {
             let url = file.url(in: paths)
             guard FileManager.default.fileExists(atPath: url.path) else { continue }   // no such file: nothing lost
+            if file == .cfgSnapshots {                                                  // a folder: one bundle entry
+                if let bundle = CfgSnapshotStore.bundle(root: url) { result.files.append((file, bundle)) }
+                else if !((try? FileManager.default.contentsOfDirectory(atPath: url.path)) ?? []).isEmpty { skip(file, .unreadable) }
+                continue
+            }
             guard let data = try? Data(contentsOf: url) else {
                 skip(file, .unreadable)
                 continue
@@ -175,6 +185,14 @@ struct FullBackupContent: Sendable {
                     continue
                 }
                 result.files.append((file, data))
+            case .cfgSets:
+                guard CfgSetStore.isValidDocument(data) else {
+                    skip(file, .corrupt)
+                    continue
+                }
+                result.files.append((file, data))
+            case .cfgSnapshots:
+                break                                                                    // handled above
             }
         }
         return result
@@ -326,7 +344,7 @@ enum FullBackupValidator {
         case .metrics: return (try? decoder.decode(MetricSample.self, from: line)) != nil
         case .quality: return (try? decoder.decode(QualityRecord.self, from: line)) != nil
         case .routes: return (try? decoder.decode(RouteRecord.self, from: line)) != nil
-        case .profile, .watchState: return false
+        case .profile, .watchState, .cfgSets, .cfgSnapshots: return false
         }
     }
 
@@ -416,6 +434,10 @@ enum FullBackupParser {
                 if file == .history { counts.historyEntries = lines.count } else if file == .metrics { counts.metricSamples = lines.count }
             case .watchState:
                 guard FullBackupValidator.watchCount(content) != nil else { return .failure(.corruptFile(file.rawValue)) }
+            case .cfgSets:
+                guard CfgSetStore.isValidDocument(content) else { return .failure(.corruptFile(file.rawValue)) }
+            case .cfgSnapshots:
+                guard CfgSnapshotStore.isValidBundle(content) else { return .failure(.corruptFile(file.rawValue)) }
             }
             ordered.append((file.rawValue, content))
         }
@@ -621,8 +643,12 @@ struct FullBackupStore: Sendable {
                     try files.move(target, to: previous.appendingPathComponent(file.rawValue, isDirectory: false))
                     movedAside.append(file)
                 }
-                if backup.data(file) != nil {
-                    try files.move(staged.appendingPathComponent(file.rawValue, isDirectory: false), to: target)
+                if let data = backup.data(file) {
+                    if file == .cfgSnapshots {                                      // the bundle becomes the folder again
+                        try CfgSnapshotStore.unpack(data, into: target)
+                    } else {
+                        try files.move(staged.appendingPathComponent(file.rawValue, isDirectory: false), to: target)
+                    }
                     placed.append(file)
                 }
             }

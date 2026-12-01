@@ -68,6 +68,15 @@ struct PlayerIdentityApp: App {
         .keyboardShortcut("b", modifiers: .command)
         .windowToolbarStyle(.unified(showsTitle: false))
 
+        // §91 config files (backups, differences, restore, sets).
+        Window(L10n.text(.cfgTitle), id: CfgManagerWindow.id) {
+            CfgManagerWindow(model: appDelegate.model)
+                .id(appDelegate.model.appLanguage)
+                .appLayoutDirection(appDelegate.model.appLanguage)
+        }
+        .defaultSize(width: 960, height: 620)
+        .windowToolbarStyle(.unified(showsTitle: false))
+
         // §88 server comparison (⌘⌥C in the main window opens it with the selected 2–4 servers).
         Window(L10n.text(.compareTitle), id: ServerCompareWindow.id) {
             ServerCompareWindow(model: appDelegate.model)

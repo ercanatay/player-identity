@@ -12,6 +12,7 @@ struct QualityTestSection: View {
     @State private var copied = false
     @State private var showsRoute = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.openWindow) private var openWindow
 
     private var entry: ServerEntry? { model.servers.first { $0.id == serverID } }
     private var run: AppModel.QualityRun? { model.qualityRuns[serverID] }
@@ -119,6 +120,16 @@ struct QualityTestSection: View {
                 // The report (§93) has its place here; it comes in a later version.
                 Button(L10n.text(.qualityReport)) {}.controlSize(.small).disabled(true).help(L10n.text(.qualityComingSoon))
                 Button(L10n.text(.qualityRoute)) { showsRoute = true }.controlSize(.small)
+            }
+            // §92.6 a Fair / Poor result points to the config health check.
+            if record.verdict == .fair || record.verdict == .poor {
+                Button(L10n.text(.cfghealthQualityLink)) {
+                    model.requestedCfgTab = .health
+                    openWindow(id: CfgManagerWindow.id)
+                }
+                .buttonStyle(.link)
+                .controlSize(.small)
+                .accessibilityIdentifier("qualityHealthLink")
             }
         }
         .padding(10)

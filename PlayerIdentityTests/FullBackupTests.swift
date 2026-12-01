@@ -41,6 +41,11 @@ final class FullBackupTests: XCTestCase {
             try RouteStore(fileURL: paths.routesFile).append(
                 RouteRecord(ts: now, serverID: id, target: "192.0.2.20", rounds: 3, hops: [], verdict: .ok), now: now)
         }
+        if results {                                                  // §91 config sets and snapshots
+            try CfgSetStore(fileURL: paths.cfgSetsFile).save([CfgSet(name: "Set", entries: [CfgSetEntry(kind: .cvar, key: "rate", value: "25000")])])
+            try CfgSnapshotStore(root: paths.cfgSnapshotsDirectory, profile: "P", gamedir: "valve", now: { now })
+                .create(reason: .manual, files: [.config: Array("rate 1\n".utf8)])
+        }
         if watch, let id = entries.first?.id {
             try WatchStateStore(fileURL: paths.watchStateFile).save([id: WatchSnapshot(status: .ipOk, online: true, map: "de_dust2",
                                                                                          offlineSince: nil, observedAt: now)])
@@ -51,7 +56,11 @@ final class FullBackupTests: XCTestCase {
     private func files(_ paths: AppPaths) -> [String: Data] {
         var result: [String: Data] = [:]
         for file in FullBackupFile.allCases {
-            if let data = try? Data(contentsOf: file.url(in: paths)) { result[file.rawValue] = data }
+            if file == .cfgSnapshots {                                  // §91.8 a folder: the backup carries it as one bundle
+                if let bundle = CfgSnapshotStore.bundle(root: file.url(in: paths)) { result[file.rawValue] = bundle }
+            } else if let data = try? Data(contentsOf: file.url(in: paths)) {
+                result[file.rawValue] = data
+            }
         }
         return result
     }

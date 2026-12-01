@@ -14,6 +14,9 @@ struct MainToolbarContent: ToolbarContent {
             ProfilePickerMenu(model: model)
         }
         ToolbarItem(placement: .primaryAction) {
+            CfgManagerToolbarButton()
+        }
+        ToolbarItem(placement: .primaryAction) {
             CompareToolbarButton(model: model)
         }
         ToolbarItem(placement: .primaryAction) {

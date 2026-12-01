@@ -303,6 +303,7 @@ enum HistoryKindStyle {
         case .routeTest: return "point.topleft.down.to.point.bottomright.curvepath"
         case .waitEnded: return "hourglass"
         case .mapRuleMatched: return "map"
+        case .cfgRestored: return "arrow.counterclockwise"
         }
     }
 
@@ -328,6 +329,8 @@ enum HistoryKindStyle {
             return RouteVerdict(rawValue: entry.new ?? "") == .ok ? .green : .orange
         case .mapRuleMatched:
             return .green
+        case .cfgRestored:
+            return .neutral
         case .waitEnded:
             return SlotWaitEndReason(rawValue: entry.new ?? "") == .joined ? .green : .neutral
         }

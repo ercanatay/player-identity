@@ -52,6 +52,8 @@ struct AppDependencies {
     /// notification (off in tests, which call `systemDidWake()`).
     var banPacing: BanCheckPacing = .immediate
     var observesSystemWake = false
+    /// §91.3 "change detected" snapshots at launch and on Refresh (off in tests, which call `detectCfgChanges()`).
+    var detectsCfgChanges = false
     /// §86: the quality test's probes, gateway and interface kind (the defaults send nothing; real ones in `live()`).
     var qualityRunner = QualityTestRunner()
     var qualityGateway: any DefaultGatewayProviding = UnavailableGatewayProvider()
@@ -175,6 +177,7 @@ struct AppDependencies {
         deps.qualityKinds = SystemInterfaceKindProvider()
         deps.routeRunner = RouteTestRunner(traceroute: SystemTracerouteRunner(), asn: CymruASNLookup())
         deps.slotWaitQuery = UDPSlotWaitQuery()
+        deps.detectsCfgChanges = !AppModel.isRunningTests          // the test host never reads or snapshots the user's real game files
         deps.gameTrackerFetcher = GameTrackerFetcher()
         deps.gameTrackerImageLoader = URLSessionGameTrackerImageLoader()
         deps.hoverPresenterFactory = { HoverPanelPresenter() }
@@ -606,6 +609,7 @@ final class AppModel {
                                             ?? SlotWaitSettings.defaultInterval).interval
         waitsFollowQuietHours = dependencies.defaults.object(forKey: "waitsFollowQuietHours") as? Bool ?? false
         mapRules = MapRuleStore(fileURL: dependencies.paths.mapRulesFile).load()
+        cfgSets = CfgSetStore(fileURL: dependencies.paths.cfgSetsFile).load()
         notificationsEnabled = dependencies.defaults.object(forKey: DefaultsKey.notificationsEnabled) as? Bool ?? true
         autoBackupEnabled = dependencies.defaults.object(forKey: DefaultsKey.autoBackupEnabled) as? Bool ?? true
         let defaults = dependencies.defaults
@@ -647,6 +651,7 @@ final class AppModel {
         observeSteamLifecycle()
         observeSystemWake()
         recoverInterruptedWaits()
+        if dependencies.detectsCfgChanges { detectCfgChanges() }
         reindexSpotlight()
         syncFolder = dependencies.defaults.string(forKey: DefaultsKey.syncFolder).flatMap {
             $0.isEmpty ? nil : URL(fileURLWithPath: $0, isDirectory: true)
@@ -690,6 +695,7 @@ final class AppModel {
     private func startRefresh(includeNetwork: Bool, light: Bool = false, auto: Bool = false) -> Task<Void, Never> {
         // §49.2: no refresh while a restore or an erase replaces the files (each refreshes itself when done).
         guard !isDataOperationRunning else { return Task {} }
+        if !auto, deps.detectsCfgChanges { detectCfgChanges() }           // §91.3 "change detected" on Refresh
         generation += 1
         let current = generation
         refreshTask?.cancel()
@@ -1358,6 +1364,7 @@ final class AppModel {
             return error
         }
         applyActiveProfile()
+        offerProfileCfgSet()
         return nil
     }
 
@@ -2450,6 +2457,255 @@ final class AppModel {
     }
 
     func qualityMessageText(for id: UUID) -> String? { qualityMessages[id]?.text }
+
+    // MARK: §91 config files
+
+    /// The config sets (`cfg-sets.json`, synced); the file is the source of truth (the CLI edits it too).
+    private(set) var cfgSets: [CfgSet] = []
+    /// The snapshots of the active profile's game folder, newest first.
+    private(set) var cfgSnapshots: [CfgSnapshotInfo] = []
+    /// The game is running right now (writing is refused; the page shows the yellow strip).
+    private(set) var cfgGameRunning = false
+    /// A profile with a linked set was activated: the window asks "Apply the config set of this profile?" (never automatic).
+    var pendingProfileCfgSet: UUID?
+    /// "Preview and Apply" was chosen: the sets sheet of the config window opens that set's apply preview.
+    var cfgSetToApply: UUID?
+
+    /// The active profile's game folder, `nil` without a selection.
+    var cfgGamedirURL: URL? {
+        selectedGamedir.map { dataRoot.appendingPathComponent($0, isDirectory: true) }
+    }
+
+    private var cfgStore: CfgSnapshotStore? {
+        selectedGamedir.map { gamedir in
+            CfgSnapshotStore(root: deps.paths.cfgSnapshotsDirectory, profile: profileList.activeID.uuidString, gamedir: gamedir,
+                             now: deps.now)
+        }
+    }
+
+    private var cfgWriter: CfgWriter? {
+        cfgStore.map { CfgWriter(detector: deps.gameProcessDetector, snapshots: $0) }
+    }
+
+    func refreshCfgState() {
+        cfgGameRunning = deps.gameProcessDetector.isGameRunning()
+        cfgSnapshots = cfgStore?.list() ?? []
+        reloadCfgSets()
+    }
+
+    func reloadCfgSets() {
+        let loaded = CfgSetStore(fileURL: deps.paths.cfgSetsFile).load()
+        if loaded != cfgSets { cfgSets = loaded }
+    }
+
+    /// The three files as they are now.
+    func cfgCurrentFiles() -> [CfgFile: [UInt8]] {
+        cfgGamedirURL.map { CfgSnapshotStore.readCurrent(gamedir: $0) } ?? [:]
+    }
+
+    /// The files of a snapshot (checksums checked).
+    func cfgSnapshotFiles(_ id: String) -> [CfgFile: [UInt8]]? { try? cfgStore?.read(id) }
+
+    /// §91.3 "change detected": at launch and on Refresh, at most one per day.
+    @discardableResult
+    func detectCfgChanges() -> CfgSnapshotInfo? {
+        guard let url = cfgGamedirURL, let store = cfgStore else { return nil }
+        let info = store.snapshotIfChanged(gamedir: url)
+        if info != nil { cfgSnapshots = store.list() }
+        return info
+    }
+
+    /// §91.3 "Back up settings" (manual). Reading the files is all it does to the game folder.
+    func createCfgSnapshot() -> Result<CfgSnapshotInfo, CfgWriteError> {
+        guard let store = cfgStore else { return .failure(.writeFailed(L10n.text(.cfgErrorNoGamedir))) }
+        do {
+            let info = try store.create(reason: .manual, files: cfgCurrentFiles())
+            cfgSnapshots = store.list()
+            return .success(info)
+        } catch CfgStoreError.noFiles {
+            return .failure(.writeFailed(L10n.text(.cfgErrorNoFiles)))
+        } catch {
+            return .failure(.snapshotFailed)
+        }
+    }
+
+    func deleteCfgSnapshot(_ id: String) {
+        guard let store = cfgStore else { return }
+        try? FileManager.default.removeItem(at: store.directory.appendingPathComponent(id, isDirectory: true))
+        cfgSnapshots = store.list()
+    }
+
+    /// §91.5 the plan of restoring a snapshot (everything, or the chosen `CfgEntryChange.id`s); nothing is written.
+    func cfgRestorePlan(snapshot id: String, keys: Set<String>? = nil) -> CfgWritePlan? {
+        guard let files = cfgSnapshotFiles(id) else { return nil }
+        let current = cfgCurrentFiles()
+        return keys.map { CfgRestorePlanner.keys($0, snapshot: files, current: current) } ?? CfgRestorePlanner.all(snapshot: files, current: current)
+    }
+
+    struct CfgRestoreResult: Equatable {
+        var count: Int
+        var snapshotID: String?
+    }
+
+    /// §91.5 writes a restore: the game must not run, a `preRestore` snapshot comes first, the result says how many
+    /// settings came back and the history gets `cfgRestored`.
+    func restoreCfg(snapshot id: String, keys: Set<String>? = nil) -> Result<CfgRestoreResult, CfgWriteError> {
+        guard let url = cfgGamedirURL, let writer = cfgWriter, let plan = cfgRestorePlan(snapshot: id, keys: keys) else {
+            return .failure(.writeFailed(L10n.text(.cfgErrorNoGamedir)))
+        }
+        do {
+            let outcome = try writer.commit(plan, gamedir: url, reason: .preRestore)
+            let count = plan.changes.count
+            let entry = HistoryEntry(ts: deps.now(), kind: .cfgRestored, new: String(count),
+                                     note: "\(id) · \(outcome.changedFiles.map(\.fileName).joined(separator: "+"))" + (keys == nil ? "" : " · keys"))
+            recordHistory { recorder in
+                await recorder.record(entry)
+                return []
+            }
+            refreshCfgState()
+            return .success(CfgRestoreResult(count: count, snapshotID: outcome.snapshot?.id))
+        } catch let error as CfgWriteError {
+            refreshCfgState()
+            return .failure(error)
+        } catch {
+            return .failure(.writeFailed(error.localizedDescription))
+        }
+    }
+
+    // MARK: §92 config health check
+
+    /// Which tab of the config window to show when it opens ("See the config health check" on a quality result).
+    var requestedCfgTab: CfgManagerTab?
+
+    /// The last §86 test of a server (any server for "General"): loss and jitter of the A2S layer.
+    func cfgHealthQuality(serverID: UUID?) -> CfgHealthQuality? {
+        let records = QualityStore(fileURL: deps.paths.qualityFile).load()
+        let match = records.filter { serverID == nil || $0.serverID == serverID }.max { $0.ts < $1.ts }
+        return match.map { CfgHealthQuality(lossPct: $0.layers.a2s.lossPct, jitter: $0.layers.a2s.jitter) }
+    }
+
+    /// The check: effective values of the files, the chosen server's A2S_RULES limits (when it answers; otherwise the
+    /// general values are used and the report says so) and the last quality test. Reads only; nothing is written.
+    func cfgHealthReport(serverID: UUID?, includeHidden: Bool = false) async -> CfgHealthReport {
+        var status = CfgHealthServerStatus.notRequested
+        if let serverID, let entry = servers.first(where: { $0.id == serverID }) {
+            if let address = await ServerAddressResolution.resolve(host: entry.host, resolver: deps.resolver), HostValidator.isValidPort(entry.port) {
+                status = await CfgHealthService.serverStatus(endpoint: UDPEndpoint(address: address, port: UInt16(entry.port)),
+                                                             transport: deps.udpTransport, now: deps.now)
+            } else {
+                status = .failed
+            }
+        }
+        let hidden = includeHidden ? [] : CfgHealthHidden(defaults: deps.defaults).hidden(profile: profileList.activeID)
+        return CfgHealthService.report(files: cfgCurrentFiles(), server: status, quality: cfgHealthQuality(serverID: serverID), hidden: hidden)
+    }
+
+    func hideCfgHealth(_ key: CfgHealthKey) { CfgHealthHidden(defaults: deps.defaults).hide(key, profile: profileList.activeID) }
+    func unhideCfgHealth() { CfgHealthHidden(defaults: deps.defaults).unhideAll(profile: profileList.activeID) }
+
+    /// The preview of applying suggestions (nothing is written).
+    func cfgHealthPlan(_ recommendations: [CfgRecommendation]) -> CfgWritePlan {
+        CfgHealthPlanner.plan(recommendations, files: cfgCurrentFiles())
+    }
+
+    /// §92.5 applies chosen suggestions only through the §91 write path: after the preview and the user's confirmation, the
+    /// game not running, a snapshot and the `*.appbak` first, an atomic replace.
+    func applyCfgHealth(_ recommendations: [CfgRecommendation]) -> Result<CfgWriteOutcome, CfgWriteError> {
+        guard let url = cfgGamedirURL, let writer = cfgWriter else { return .failure(.writeFailed(L10n.text(.cfgErrorNoGamedir))) }
+        do {
+            let outcome = try writer.commit(cfgHealthPlan(recommendations), gamedir: url, reason: .preWrite)
+            refreshCfgState()
+            return .success(outcome)
+        } catch let error as CfgWriteError {
+            refreshCfgState()
+            return .failure(error)
+        } catch {
+            return .failure(.writeFailed(error.localizedDescription))
+        }
+    }
+
+    // MARK: §91.6 sets
+
+    @discardableResult
+    private func saveCfgSets() -> Bool {
+        do {
+            try CfgSetStore(fileURL: deps.paths.cfgSetsFile).save(cfgSets)
+            scheduleSync()
+            return true
+        } catch {
+            saveErrorMessage = L10n.format(.saveFailed, error.localizedDescription)
+            logError(.sync, "cfgSetsWrite: \(error.localizedDescription)")
+            return false
+        }
+    }
+
+    @discardableResult
+    func addCfgSet(name: String, entries: [CfgSetEntry]) -> Result<CfgSet, CfgSetError> {
+        reloadCfgSets()
+        switch CfgSetBuilder.make(name: name, entries: entries) {
+        case .failure(let error): return .failure(error)
+        case .success(let set):
+            cfgSets.append(set)
+            if !saveCfgSets() { cfgSets.removeLast() }
+            return .success(set)
+        }
+    }
+
+    func deleteCfgSet(id: UUID) {
+        reloadCfgSets()
+        guard cfgSets.contains(where: { $0.id == id }) else { return }
+        cfgSets.removeAll { $0.id == id }
+        saveCfgSets()
+    }
+
+    @discardableResult
+    func renameCfgSet(id: UUID, to name: String) -> Bool {
+        reloadCfgSets()
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let index = cfgSets.firstIndex(where: { $0.id == id }), !trimmed.isEmpty, trimmed.count <= CfgSet.maxNameLength else { return false }
+        cfgSets[index].name = trimmed
+        return saveCfgSets()
+    }
+
+    /// §91.6 a profile uses at most one set (`setID == nil` unlinks it).
+    func linkCfgSet(_ setID: UUID?, toProfile profileID: UUID) {
+        reloadCfgSets()
+        cfgSets = CfgSetLinks.link(profileID, to: setID, in: cfgSets)
+        saveCfgSets()
+    }
+
+    /// The set of the active profile, if one is linked.
+    var activeProfileCfgSet: CfgSet? { CfgSetLinks.set(for: profileList.activeID, in: cfgSets) }
+
+    /// §91.6 after switching profiles: ask, never apply by itself.
+    func offerProfileCfgSet() {
+        reloadCfgSets()
+        pendingProfileCfgSet = activeProfileCfgSet?.id
+    }
+
+    /// The merge a set would make (nothing is written).
+    func cfgSetPlan(_ set: CfgSet) -> Result<CfgWritePlan, CfgSetError> {
+        CfgSetPlanner.plan(set, current: cfgCurrentFiles())
+    }
+
+    /// §91.6 apply (after the preview and the confirmation): the game must not run; a `preWrite` snapshot comes first.
+    func applyCfgSet(_ set: CfgSet) -> Result<CfgWriteOutcome, CfgWriteError> {
+        guard let url = cfgGamedirURL, let writer = cfgWriter else { return .failure(.writeFailed(L10n.text(.cfgErrorNoGamedir))) }
+        switch cfgSetPlan(set) {
+        case .failure(let error): return .failure(.writeFailed(error.text))
+        case .success(let plan):
+            do {
+                let outcome = try writer.commit(plan, gamedir: url, reason: .preWrite)
+                refreshCfgState()
+                return .success(outcome)
+            } catch let error as CfgWriteError {
+                refreshCfgState()
+                return .failure(error)
+            } catch {
+                return .failure(.writeFailed(error.localizedDescription))
+            }
+        }
+    }
 
     // MARK: §90 map rules
 
@@ -5729,8 +5985,9 @@ final class AppModel {
             return
         }
         reloadMapRules()
+        reloadCfgSets()
         let base = SyncLocalData.make(profiles: profileList.profiles, servers: saved?.servers ?? servers,
-                                      settings: currentSyncSettings(), mapRules: mapRules)
+                                      settings: currentSyncSettings(), mapRules: mapRules, cfgSets: cfgSets)
         let ledgerStore = SyncLedgerStore(fileURL: deps.paths.syncStateFile)
         let ledger = ledgerStore.load()
         let engine = FolderSyncEngine(access: deps.syncFolderAccess)
@@ -5769,7 +6026,7 @@ final class AppModel {
     /// What the local data is now (the saved record when there is one).
     private func currentSyncLocalData() -> SyncLocalData {
         SyncLocalData.make(profiles: profileList.profiles, servers: snapshotState.snapshot?.servers ?? servers,
-                           settings: currentSyncSettings(), mapRules: mapRules)
+                           settings: currentSyncSettings(), mapRules: mapRules, cfgSets: cfgSets)
     }
 
     /// Applies merged values everywhere they were not changed since `base` (an edit made during the sync wins and
@@ -5815,6 +6072,18 @@ final class AppModel {
             } catch {
                 mapRules = before
                 logError(.sync, "mapRulesWrite: \(error.localizedDescription)")
+                return false
+            }
+        }
+        // §91.8 config sets merge per set id (the newest change wins); the snapshots are not synced.
+        if let sets = FolderSyncApply.cfgSets(current: cfgSets, base: base, merged: merged) {
+            let before = cfgSets
+            cfgSets = sets
+            do {
+                try CfgSetStore(fileURL: deps.paths.cfgSetsFile).save(sets)
+            } catch {
+                cfgSets = before
+                logError(.sync, "cfgSetsWrite: \(error.localizedDescription)")
                 return false
             }
         }

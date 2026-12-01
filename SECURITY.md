@@ -54,10 +54,12 @@ The app is read-only by default. Files it writes:
 | `.../history.jsonl`, `.../metrics.jsonl`, `.../watch-state.json` | Event log, ping/player samples, watched-server baseline |
 | `.../updates/` | Update downloads, staging, app and data backups |
 | `.../*.appbak-*` | Backups made before the app changes a file |
-| `config.cfg`, `userconfig.cfg` (game folder) | Only the `name` and `model` lines, and only after you confirm **Apply** or **Remove line**. Backups are kept as `*.appbak`. |
+| `config.cfg`, `userconfig.cfg` (game folder) | The `name` and `model` lines, only after you confirm **Apply** or **Remove line**; and (2.33) whatever you confirm in the config file manager (restore, apply a set). Backups are kept as `*.appbak` and as snapshots. |
+| `autoexec.cfg` (game folder) | Only from the config file manager, after a difference preview and your confirmation; no other game file is ever written. |
+| `.../cfg-snapshots/`, `.../cfg-sets.json` | Config backups (device specific) and config sets (synced between your Macs) |
 | Diagnostics ZIP | Only when you ask for it; IPs and the home path are redacted |
 
-Writes to game files are refused while the game is running. The game's own `config.cfg.bak` is never touched.
+Writes to game files are refused while the game is running; each one takes a snapshot and a `*.appbak` copy first and replaces the file atomically. The game's own `config.cfg.bak` is never touched.
 
 ## Network access
 

@@ -17,7 +17,7 @@ macOS üzerindeki **Xash3D FWGS / GoldSrc** oyuncuları için yerel bir SwiftUI 
 | **Platform** | macOS 14 veya daha yenisi; Swift 6, SwiftUI, üçüncü taraf çalışma zamanı bağımlılığı yok |
 | **Oyun** | `valve` veya `gearbox` veri klasörüne sahip Xash3D FWGS (`/Applications/Xash3D-FWGS.app`) |
 | **Veri kaynağı** | Oyun motorunun `.xash_id` dosyalarına ve `config.cfg` / `userconfig.cfg` dosyalarına salt okunur erişim; `api.ipify.org` üzerinden genel IP (yedek: `ifconfig.me`); UDP üzerinden sunucu yanıtları |
-| **Yazma davranışı** | Varsayılan olarak salt okunur. Üzerine yazılan tek oyun dosyaları `config.cfg` / `userconfig.cfg` içindeki `name` ve `model` satırlarıdır ve bu yalnızca siz **Uygula**'yı (veya **Satırı kaldır**'ı) onayladıktan sonra gerçekleşir. Geri kalan her şey uygulamanın kendi klasöründe bulunur |
+| **Yazma davranışı** | Varsayılan olarak salt okunur. İki istisna: `config.cfg` / `userconfig.cfg` içindeki `name` ve `model` satırları (**Uygula** / **Satırı kaldır**) ve **ayar dosyası yöneticisi** (2.33): oyun klasöründe yalnız `config.cfg`, `userconfig.cfg` ve `autoexec.cfg` yazabilir. Her yazım önizlenir ve onaylanır, önce yedeklenir (anlık görüntü + `*.appbak`), atomiktir ve oyun çalışırken reddedilir. Geri kalan her şey uygulamanın kendi klasöründe bulunur |
 | **Diller** | 26 dil (dil başına 1329 yerelleştirme anahtarı), yerel adlarla gösterilir, eksik anahtarda `en` düşüşü, RTL desteği, çalışma zamanında değiştirilebilir |
 | **Dağıtım** | Developer ID ile imzalanmış, Apple tarafından onaylanmış (notarized), GitHub Releases üzerinde `SHA256SUMS.txt` ile birlikte zımbalanmış (stapled) ZIP; Homebrew cask `ercanatay/tap/player-identity` |
 | **Otomasyon** | `playeridentityctl` CLI, `playeridentity://` URL şeması, üç Kestirmeler/Siri eylemi; menü çubuğu hızlı eylemleri, profil değiştirici ve arayüzde ban listesi şablonları |
@@ -845,6 +845,36 @@ Arayüz: satırda ⏳, ayrıntılarda bekleme kartı, menü çubuğunda **Bitir*
 | Senkron | `map-rules.json` §71 senkron dosyasında gider; kural `id` bazında son değişiklik kazanır |
 | CLI | `playeridentityctl maprules list \| add (--server <host[:port]> \| --all-watched) --maps a,b [--min-players N] [--min-free-slots N] \| remove <id> [--json]` |
 
+## Ayar dosyası yöneticisi (2.33)
+**Ayarlar dosyaları** penceresi (ana pencere araç çubuğu). Oyun klasöründe **yalnız** `config.cfg`, `userconfig.cfg` ve `autoexec.cfg` dosyalarını okur ve onayınızdan sonra yazar.
+
+| Konu | Davranış |
+|---|---|
+| Her yazım | Fark önizlemesi + onay → oyun çalışmıyor → anlık görüntü (`preWrite` / `preRestore`) → `*.appbak` → atomik değiştirme; satır sonları, BOM ve kodlama korunur; tanınmayan satır ve yorumlara dokunulmaz; önizlemeden sonra değişen dosyanın üzerine yazılmaz |
+| Anlık görüntüler | `cfg-snapshots/<profil>/<gamedir>/<YYYYMMDD-HHMMSS>/` + `manifest.json`; elle, yazmadan önce, değişiklik algılandı (açılış / Yenile, günde ≤ 1), geri yüklemeden önce; gamedir başına 30 (önce en eski *değişiklik algılandı*, *elle* en son); `rcon_password` ••••, olduğu gibi saklanır |
+| Farklar | Ayara göre (Tuş atamaları · Ağ · Görüntü · Ses · Fare/giriş · Diğer; değişti / eklendi / silindi) veya ham satır farkı; mevcut ↔ yedek ya da yedek ↔ yedek |
+| Geri yükleme | Tümü veya işaretlenen ayarlar; "N ayar geri yüklendi"; geçmişte `cfgRestored` |
+| Setler | Cvar ve bind'lerin adlandırılmış alt kümeleri; Uygula birleştirir (anahtarın satırı değişir, yoksa eklenir); bind + arşivlenen cvar → `config.cfg`, diğer cvar → `userconfig.cfg`; profil başına bir set, profil değişince sorulur, otomatik değil |
+| Sete alınamaz | `rcon_password`, `connect`, `retry`, `reconnect`, `quit`, `exit`, `kill`, `disconnect`, `writecfg`, `motd_write`, `cl_filterstuffcmd`, gamedir dışına / `..` içeren `exec` ve bunları içeren `;` zincirleri |
+| Paylaşma | `.picfgset`: `{schemaVersion: 1, name, entries: [{kind, key, value}]}`; içe aktarma önizlemesi dışarıda bırakılanları listeler |
+| Senkron / yedek | `cfg-sets.json` senkronlanır (set başına son değişiklik kazanır); görüntüler senkronlanmaz; ikisi de tam yedeğe girer |
+| CLI | `playeridentityctl cfg snapshot \| list \| diff <a> [<b>] \| restore <id> [--keys k1,k2] --yes \| sets list \| sets apply <ad> --yes [--json]`; `--yes` olmadan yazan komut önizler; oyun çalışırken çıkış 5 |
+
+## Ayar sağlık kontrolü (2.33)
+**Ayarlar dosyaları → Sağlık**. **Yalnız yedi ağ / performans ayarının** etkin değerlerini okur — `rate`, `cl_updaterate`, `cl_cmdrate`, `ex_interp`, `cl_cmdbackup`, `fps_max`, `cl_dlmax` (sabit beyaz liste; görsel avantaj sağlayan hiçbir şey yok) — ve değer önerir. Kendiliğinden hiçbir şeyi değiştirmez.
+
+| Ayar | Kontrol | Öneri |
+|---|---|---|
+| `rate` | < 20000 | 25000 (sunucunun `sv_maxrate`'i düşükse o) |
+| `cl_updaterate` | < 30 veya `sv_maxupdaterate`'i aşıyor | sunucu üst sınırı (bilinmiyorsa 60) |
+| `cl_cmdrate` | < `cl_updaterate` veya > 105 | `cl_updaterate`, en fazla 105 |
+| `ex_interp` | ≥ 0.1 ve `cl_updaterate` ≥ 30 | 0.01 |
+| `fps_max` | < `cl_cmdrate` (0 = sınırsız: kural yok) | en az `cl_cmdrate`, 100 standart |
+| `cl_cmdbackup` | son kalite testinde A2S kaybı ≥ %2 ve değer < 4 | 4–6 |
+| `cl_dlmax` | < 512 | 1024 |
+
+Girdiler: etkin değerler (`userconfig.cfg` > `config.cfg` > motor varsayılanı), seçili sunucunun **A2S_RULES** sınırları (`sv_maxrate`, `sv_minrate`, `sv_maxupdaterate`, `sv_minupdaterate`; sorgu başarısızsa "Sunucu kuralları okunamadı; genel değerler kullanıldı.") ve son kalite testiniz. Her öneri: önem (bilgi / öneri / uyarı), mevcut → önerilen, tek cümlelik neden, kaynak ("sunucu kuralı" / "genel"). Başlık her zaman: "Bunlar öneridir; sunucunun kuralları önceliklidir. Bazı turnuva sunucuları belirli değerleri zorunlu tutar." **Uygula** / **Seçilenleri uygula** §91 yazma yolunu kullanır (önizleme, onay, anlık görüntü, `*.appbak`, atomik değiştirme, oyun çalışırken red); **Bu öneriyi gizle** anahtar ve profil bazında saklanır. Orta / Kötü kalite sonucu buraya bağlantı verir. CLI: `playeridentityctl cfg check [--server host:port] [--json]` (yalnız okur; çıkış 0 öneri yok, 13 öneri var).
+
 ## Erişilebilirlik ve klavye
 | Tuş | Nerede | Eylem |
 |---|---|---|
@@ -914,7 +944,7 @@ Oyun verileri `~/Library/Application Support/Xash3D FWGS/<gamedir>` ve modeller 
 **Telemetri yoktur**. Notlar, geçmiş ve kayıt asla yüklenmez. Ban listesi URL'si ve sunucu sayfası yalnızca siz tıkladığınızda tarayıcınızda açılır.
 
 ### Yazma sınırları
-Uygulama, onaydan sonra yedekleriyle birlikte `config.cfg` / `userconfig.cfg` dosyalarının `name` ve `model` anahtarları dışında hiçbir oyun dosyasına asla yazmaz. **Tüm Verileri Sil**, yalnızca uygulamanın kendi klasörüyle sınırlıdır.
+Uygulama şunlar dışında hiçbir oyun dosyasına asla yazmaz: (1) onaydan sonra, yedekleriyle birlikte `config.cfg` / `userconfig.cfg` içindeki `name` ve `model` anahtarları; (2) 2.33'ten itibaren **ayar dosyası yöneticisi** akışları (geri yükle, set uygula): oyun klasöründe yalnız `config.cfg`, `userconfig.cfg` ve `autoexec.cfg`; her seferinde fark önizlemesi ve onayınız, önce otomatik anlık görüntü **ve** `*.appbak` kopyası, atomik değiştirme, satır sonları ve kodlamanın korunması, tanınmayan satır ve yorumlara dokunulmaması ve oyun çalışırken red. **Tüm Verileri Sil**, yalnızca uygulamanın kendi klasörüyle sınırlıdır.
 
 ## Güvenlik ve dağıtım
 - Sürümler bir **Developer ID** sertifikasıyla imzalanır, Apple tarafından **onaylanır (notarized)** ve **zımbalanır (stapled)**; hardened runtime açıktır.

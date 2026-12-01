@@ -15,7 +15,7 @@ A complete, behaviour-level description of **Cybokron Player Identity**, a nativ
 | **Platform** | macOS 14 or newer; Swift 6, SwiftUI, no third-party runtime dependencies |
 | **Game** | Xash3D FWGS (`/Applications/Xash3D-FWGS.app`) with a `valve` or `gearbox` data folder |
 | **Data source** | Read-only access to the engine's `.xash_id` files and `config.cfg` / `userconfig.cfg`; public IP from `api.ipify.org` (fallback `ifconfig.me`); server answers over UDP |
-| **Write behaviour** | Read-only by default. The only game files ever written are the `name` and `model` lines of `config.cfg` / `userconfig.cfg`, and only after you confirm **Apply** (or **Remove line**). Everything else lives in the app's own folder |
+| **Write behaviour** | Read-only by default. Two exceptions: the `name` and `model` lines of `config.cfg` / `userconfig.cfg` (**Apply** / **Remove line**), and the **config file manager** (2.33), which may write only `config.cfg`, `userconfig.cfg` and `autoexec.cfg` of the game folder. Every write is previewed and confirmed, backed up first (snapshot + `*.appbak`), atomic, and refused while the game runs. Everything else lives in the app's own folder |
 | **Languages** | 26 languages (1329 localization keys per language) shown with native names, `en` fallback for missing keys, RTL support, switchable at runtime |
 | **Distribution** | Developer ID signed, Apple-notarized, stapled ZIP on GitHub Releases with `SHA256SUMS.txt`; Homebrew cask `ercanatay/tap/player-identity` |
 | **Automation** | `playeridentityctl` CLI, `playeridentity://` URL scheme, three Shortcuts/Siri actions; menu-bar quick actions, profile switcher and ban-list templates in the UI |
@@ -843,6 +843,36 @@ Interface: ⏳ on the row, a wait card in the details, "Waits (N)" with **End** 
 | Sync | `map-rules.json` rides in the §71 sync file; per rule id the newest change wins |
 | CLI | `playeridentityctl maprules list \| add (--server <host[:port]> \| --all-watched) --maps a,b [--min-players N] [--min-free-slots N] \| remove <id> [--json]` |
 
+## Config file manager (2.33)
+The **Config Files** window (main window toolbar). It reads and, after your confirmation, writes **only** `config.cfg`, `userconfig.cfg` and `autoexec.cfg` in the game folder.
+
+| Topic | Behaviour |
+|---|---|
+| Every write | Difference preview + confirmation → game not running → snapshot (`preWrite` / `preRestore`) → `*.appbak` → atomic replace; line endings, BOM and encoding kept; unrecognised lines and comments untouched; a file changed since the preview is not overwritten |
+| Snapshots | `cfg-snapshots/<profile>/<gamedir>/<YYYYMMDD-HHMMSS>/` + `manifest.json`; manual, before a write, change detected (launch / Refresh, ≤ 1 a day), before a restore; 30 per game folder (oldest *change detected* first, *manual* last); `rcon_password` shown as ••••, stored as is |
+| Differences | By setting (Key bindings · Network · Display · Sound · Mouse/input · Other; changed / added / removed) or raw line diff; current ↔ backup or backup ↔ backup |
+| Restore | All, or the ticked settings; "N settings restored"; history `cfgRestored` |
+| Sets | Named subsets of cvars and binds; Apply merges (change the key's line, append when missing); binds + archived cvars → `config.cfg`, other cvars → `userconfig.cfg`; one set per profile, asked on profile switch, never automatic |
+| Not allowed in a set | `rcon_password`, `connect`, `retry`, `reconnect`, `quit`, `exit`, `kill`, `disconnect`, `writecfg`, `motd_write`, `cl_filterstuffcmd`, `exec` outside the game folder / with `..`, and `;` chains containing them |
+| Sharing | `.picfgset`: `{schemaVersion: 1, name, entries: [{kind, key, value}]}`; the import preview lists what is left out |
+| Sync / backup | `cfg-sets.json` is synced (newest change per set wins); snapshots are not; both are in the full backup |
+| CLI | `playeridentityctl cfg snapshot \| list \| diff <a> [<b>] \| restore <id> [--keys k1,k2] --yes \| sets list \| sets apply <name> --yes [--json]`; without `--yes` a writing command previews; exit 5 while the game runs |
+
+## Config health check (2.33)
+**Config Files → Health**. It reads the effective values of **seven network / performance settings only** — `rate`, `cl_updaterate`, `cl_cmdrate`, `ex_interp`, `cl_cmdbackup`, `fps_max`, `cl_dlmax` (a fixed white list; nothing that gives a visual advantage) — and suggests values. It never changes anything by itself.
+
+| Setting | Check | Suggestion |
+|---|---|---|
+| `rate` | < 20000 | 25000 (the server's `sv_maxrate` if lower) |
+| `cl_updaterate` | < 30, or above `sv_maxupdaterate` | the server's ceiling (60 when unknown) |
+| `cl_cmdrate` | < `cl_updaterate`, or > 105 | `cl_updaterate`, at most 105 |
+| `ex_interp` | ≥ 0.1 with `cl_updaterate` ≥ 30 | 0.01 |
+| `fps_max` | < `cl_cmdrate` (0 = unlimited: no rule) | at least `cl_cmdrate`, 100 is standard |
+| `cl_cmdbackup` | last quality test: A2S loss ≥ 2 % and value < 4 | 4–6 |
+| `cl_dlmax` | < 512 | 1024 |
+
+Inputs: the effective values (`userconfig.cfg` > `config.cfg` > engine default), the picked server's **A2S_RULES** limits (`sv_maxrate`, `sv_minrate`, `sv_maxupdaterate`, `sv_minupdaterate`; "Server rules could not be read; general values were used." when the query fails) and your last quality test. Each suggestion: severity (info / suggestion / warning), current → recommended, one-sentence reason, source ("server rule" / "general"). The header is always: "These are suggestions; the server's rules come first. Some tournament servers require certain values." **Apply** / **Apply Selected** use the §91 write path (preview, confirmation, snapshot, `*.appbak`, atomic replace, refused while the game runs); **Hide This Suggestion** is kept per key and per profile. A Fair / Poor quality result links here. CLI: `playeridentityctl cfg check [--server host:port] [--json]` (reads only; exit 0 no suggestion, 13 suggestions).
+
 ## Accessibility and keyboard
 | Key | Where | Action |
 |---|---|---|
@@ -912,7 +942,7 @@ Game data is read from `~/Library/Application Support/Xash3D FWGS/<gamedir>` and
 There is **no telemetry**. Notes, history and the record are never uploaded. The ban-list URL and the server page are opened in your browser only when you click.
 
 ### Limits of writing
-The app never writes game files except the `name` and `model` keys of `config.cfg` / `userconfig.cfg` after confirmation, with backups. **Erase All Data** is limited to the app's own folder.
+The app never writes game files except (1) the `name` and `model` keys of `config.cfg` / `userconfig.cfg` after confirmation, with backups, and (2) from 2.33 the **config file manager** flows (restore, apply a set): only `config.cfg`, `userconfig.cfg` and `autoexec.cfg` in the game folder, each time with a difference preview and your confirmation, an automatic snapshot **and** a `*.appbak` copy first, an atomic replace, line endings and encoding kept, unrecognised lines and comments untouched, and a refusal while the game is running. **Erase All Data** is limited to the app's own folder.
 
 ## Security and distribution
 - Releases are signed with a **Developer ID** certificate, **notarized** by Apple and **stapled**; the hardened runtime is on.

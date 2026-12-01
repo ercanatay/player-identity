@@ -136,6 +136,16 @@ struct AppPaths: Sendable, Equatable {
         snapshotFile.deletingLastPathComponent().appendingPathComponent("quality.jsonl", isDirectory: false)
     }
 
+    /// §91.3: `~/Library/Application Support/tr.ercanatay.playeridentity/cfg-snapshots/` (config backups; device specific).
+    var cfgSnapshotsDirectory: URL {
+        snapshotFile.deletingLastPathComponent().appendingPathComponent("cfg-snapshots", isDirectory: true)
+    }
+
+    /// §91.8: `~/Library/Application Support/tr.ercanatay.playeridentity/cfg-sets.json` (config sets; synced).
+    var cfgSetsFile: URL {
+        snapshotFile.deletingLastPathComponent().appendingPathComponent("cfg-sets.json", isDirectory: false)
+    }
+
     /// §90.6: `~/Library/Application Support/tr.ercanatay.playeridentity/map-rules.json` (the map rules of this Mac).
     var mapRulesFile: URL {
         snapshotFile.deletingLastPathComponent().appendingPathComponent("map-rules.json", isDirectory: false)

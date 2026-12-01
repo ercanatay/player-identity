@@ -14,6 +14,8 @@ enum CLIExit {
     static let usage: Int32 = 1
     static let network: Int32 = 2
     static let banned: Int32 = 3
+    /// §91.8 a command that writes game files was refused because the game is running.
+    static let gameRunning: Int32 = 5
 }
 
 struct CLIResult: Sendable, Equatable {
@@ -135,6 +137,9 @@ enum CLICommand: Sendable, Equatable {
     case serversRefresh(watchedOnly: Bool, json: Bool)
     /// §86.8 `quality <host[:port]> [--duration 15|30|60] [--no-icmp] [--json]` (CLIQuality.swift).
     case quality(host: String, port: Int, duration: Int, includeICMP: Bool, json: Bool)
+    /// §91.8 `cfg snapshot | list | diff <a> [<b>] | restore <id> [--keys k1,k2] --yes | sets list | sets apply <name> --yes`
+    /// (CLICfg.swift).
+    case cfg(CfgCommand, json: Bool)
     /// §90.6 `maprules list | add (--server <host[:port]> | --all-watched) --maps a,b [--min-players N] [--min-free-slots N] |
     /// remove <id>` (CLIMapRules.swift).
     case mapRules(MapRulesCommand, json: Bool)
@@ -207,7 +212,7 @@ enum CLIParser {
                 flags.insert(name == "-h" ? "--help" : name)
             case "--raw-id", "--cid", "--timeout", "--app", "--out", "--label", "--group", "--days", "--confirm", "--server",
                  "--identity", "--minutes", "--duration", "--rounds", "--slots", "--interval", "--maps", "--min-players",
-                 "--min-free-slots":
+                 "--min-free-slots", "--keys":
                 guard options[name] == nil else { return .failure(CLIUsageError(message: "\(name) given twice")) }
                 if let inlineValue {
                     options[name] = inlineValue
@@ -234,7 +239,7 @@ enum CLIParser {
         if command != "update", let flag = ["--check", "--install"].first(where: flags.contains) {
             return .failure(CLIUsageError(message: "\(flag) is only valid for update"))
         }
-        if flags.contains("--yes"), !["update", "restore", "servers", "engine", "join"].contains(command) {
+        if flags.contains("--yes"), !["update", "restore", "servers", "engine", "join", "cfg"].contains(command) {
             return .failure(CLIUsageError(message: "--yes is only valid for update, restore, servers remove, "
                                           + "engine install-compatible and join"))
         }
@@ -373,6 +378,9 @@ enum CLIParser {
                 rounds = value
             }
             return .success(.route(host: target.host, rounds: rounds, asn: flags.contains("--asn"), json: json))
+
+        case "cfg":
+            return parseCfg(Array(rest), options: options, flags: flags, json: json)
 
         case "maprules":
             return parseMapRules(Array(rest), options: options, flags: flags, json: json)
@@ -721,6 +729,15 @@ enum CLIRunner {
                                                              local network (gateway ICMP), the path (server ICMP)
                                                              and the server (A2S_INFO), 2 probes per second per
                                                              layer; exit 0 good, 10 fair, 11 poor, 3 not measurable
+      cfg snapshot | list | diff <a> [<b>] | restore <id> [--keys k1,k2] --yes | sets list | sets apply <name> --yes [--json]
+                                                             config.cfg / userconfig.cfg / autoexec.cfg backups, diffs,
+                                                             restore and config sets; without --yes a write command only
+                                                             previews; exit 5 while the game runs; rcon_password is
+                                                             always shown as ••••
+      cfg check [--server host:port] [--json]
+                                                             config health check (rate, cl_updaterate, cl_cmdrate,
+                                                             ex_interp, cl_cmdbackup, fps_max, cl_dlmax); reads only;
+                                                             exit 0 no suggestion, 13 suggestions
       maprules list [--json]
       maprules add (--server <host[:port]> | --all-watched) --maps <a,b,de_*> [--min-players 0..64] [--min-free-slots 0..4] [--json]
       maprules remove <id> [--json]
@@ -844,6 +861,8 @@ enum CLIRunner {
         case .serversAdd(let entry, let label, let group, let watch, let json, let noCountry):
             return await serversAdd(entry: entry, label: label, group: group, watch: watch, json: json,
                                     noCountry: noCountry, context: context)
+        case .cfg(let command, let json):
+            return await cfg(command, json: json, context: context)
         case .mapRules(let command, let json):
             return mapRules(command, json: json, context: context)
         case .wait(let host, let port, let settings, let json):

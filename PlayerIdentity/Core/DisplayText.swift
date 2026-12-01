@@ -59,6 +59,7 @@ enum HistoryText {
         case .routeTest: return L10n.text(.historyKindRouteTest)
         case .waitEnded: return L10n.text(.historyKindWaitEnded)
         case .mapRuleMatched: return L10n.text(.historyKindMapRuleMatched)
+        case .cfgRestored: return L10n.text(.historyKindCfgRestored)
         }
     }
 
@@ -78,7 +79,7 @@ enum HistoryText {
             return QualityVerdict(rawValue: raw)?.title ?? raw
         case .waitEnded:
             return SlotWaitEndReason(rawValue: raw)?.text ?? raw
-        case .mapRuleMatched:
+        case .mapRuleMatched, .cfgRestored:
             return raw
         case .routeTest:
             return RouteVerdict(rawValue: raw).map { $0 == .ok ? L10n.text(.routeHintOk) : raw } ?? raw

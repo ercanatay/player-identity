@@ -147,6 +147,19 @@ struct ContentView: View {
             model.requestedSlotWait = nil
             sheet = .slotWait(request.serverID, request.slots)
         }
+        // §91.6 a profile with a config set was activated: ask, never apply by itself; "Preview and Apply" opens the sets.
+        .alert(L10n.text(.cfgSetsPromptProfile), isPresented: Binding(
+            get: { model.pendingProfileCfgSet != nil },
+            set: { if !$0 && model.pendingProfileCfgSet != nil { model.pendingProfileCfgSet = nil } }
+        )) {
+            Button(L10n.text(.actionCancel), role: .cancel) { model.pendingProfileCfgSet = nil }
+            Button(L10n.text(.cfgSetsPromptOpen)) {
+                model.cfgSetToApply = model.pendingProfileCfgSet
+                openWindow(id: CfgManagerWindow.id)
+            }
+        } message: {
+            Text(model.activeProfileCfgSet?.name ?? "")
+        }
         .alert(L10n.text(.serverLinkTitle), isPresented: Binding(
             get: { model.serverLinkOutcome != nil },
             set: { if !$0 { model.serverLinkOutcome = nil } }

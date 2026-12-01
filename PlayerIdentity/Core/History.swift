@@ -36,6 +36,8 @@ enum HistoryKind: String, Codable, Sendable, CaseIterable {
     case waitEnded
     /// §90: a map rule matched (`new` = the map, `old` = the rule id, `note` = players).
     case mapRuleMatched
+    /// §91.5: settings were restored from a config snapshot (`new` = how many).
+    case cfgRestored
 }
 
 /// One line of `history.jsonl`: `{ts, kind, serverID?, host?, old?, new?, note?, profileID?, profileName?, durationMs?}`.
@@ -208,7 +210,7 @@ struct HistoryState: Sendable, Equatable {
         case .banLifted: if let id = entry.serverID { bans[id] = nil }
         case .appUpdateAvailable: updateVersion = entry.new
         case .apply, .fixAttempt, .appeal, .note, .watchBanAppeared, .watchBanLifted, .watchOffline, .watchOnline,
-             .watchMapChanged, .configOverrideRemoved, .diagnose, .qualityTest, .routeTest, .waitEnded, .mapRuleMatched: break
+             .watchMapChanged, .configOverrideRemoved, .diagnose, .qualityTest, .routeTest, .waitEnded, .mapRuleMatched, .cfgRestored: break
         }
     }
 }

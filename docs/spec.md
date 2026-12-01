@@ -13,7 +13,7 @@ Kullanıcının oyun istemci kimliğine ait verileri tek ekranda gösteren, disk
 "Yenile" ile tüm veriyi yeniden okuyup kayıtla karşılaştıran ve sonucu **tek bir durum ikonu**
 (yeşil / turuncu / kırmızı) ile özetleyen macOS masaüstü uygulaması.
 
-Uygulama **varsayılan olarak salt okunurdur**. Tek istisna §15'teki ad/model düzenlemesidir: yalnız `config.cfg` ve (varsa) `userconfig.cfg` içindeki `name`/`model` satırları değiştirilir; başka hiçbir oyun dosyası yazılmaz.
+Uygulama **varsayılan olarak salt okunurdur**. İki istisna vardır: (1) §15'teki ad/model düzenlemesi — yalnız `config.cfg` ve (varsa) `userconfig.cfg` içindeki `name`/`model` satırları; (2) §91 ve §92'deki **ayar dosyası** akışları — yalnız gamedir'deki `config.cfg`, `userconfig.cfg`, `autoexec.cfg`; her yazımda fark önizlemesi + onay + anlık görüntü + `*.appbak`, atomik yazma ve oyun çalışırken red. Başka hiçbir oyun dosyası yazılmaz.
 
 ---
 

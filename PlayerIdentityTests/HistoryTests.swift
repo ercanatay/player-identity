@@ -40,7 +40,7 @@ final class HistoryTests: XCTestCase {
                        ["refresh", "ipChanged", "banAppeared", "banLifted", "identityChanged", "nameChanged",
                         "modelChanged", "apply", "fixAttempt", "appUpdateAvailable", "appeal", "note",                // §32 `appeal`, §36 `note`
                         "watchBanAppeared", "watchBanLifted", "watchOffline", "watchOnline", "watchMapChanged", "configOverrideRemoved",   // §42, §43
-                        "diagnose", "qualityTest", "routeTest", "waitEnded", "mapRuleMatched"])   // §64, §86, §87, §89, §90
+                        "diagnose", "qualityTest", "routeTest", "waitEnded", "mapRuleMatched", "cfgRestored"])   // §64, §86, §87, §89, §90, §91
         XCTAssertEqual(AppPaths(home: URL(fileURLWithPath: "/h")).historyFile.path,
                        "/h/Library/Application Support/tr.ercanatay.playeridentity/history.jsonl")
     }
