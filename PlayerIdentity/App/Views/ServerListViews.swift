@@ -72,6 +72,9 @@ struct ServerRowActions {
     var inCompare = false
     var canCompareNow = false
     var openCompare: () -> Void = {}
+    /// §89.2 "Notify when a slot opens" is offered while the server is full; ⏳ while a wait runs.
+    var waitOffer = MenuBarWaitOffer.hidden
+    var startWait: () -> Void = {}
     /// §31 ▲/▼; `nil` = the row cannot move in that direction.
     var moveUp: (() -> Void)?
     var moveDown: (() -> Void)?
@@ -415,6 +418,21 @@ struct ServersCard: View {
 
     @ViewBuilder
     private var notices: some View {
+        if model.interruptedWaitCount > 0 {
+            NoticeBox(symbol: "hourglass", symbolColor: Palette.orangeText,
+                      text: L10n.format(.waitInterrupted, String(model.interruptedWaitCount)),
+                      textColor: Palette.text2, background: Palette.inset, border: Palette.border) {
+                Button(L10n.text(.actionOK)) { model.dismissInterruptedWaitNotice() }.controlSize(.small)
+            }
+            .accessibilityIdentifier("slotWaitInterruptedNotice")
+        }
+        ForEach(model.slotWaitMessages.sorted { $0.key.uuidString < $1.key.uuidString }, id: \.key) { id, text in
+            NoticeBox(symbol: "hourglass", symbolColor: Palette.orangeText, text: text,
+                      textColor: Palette.text2, background: Palette.inset, border: Palette.border) {
+                Button(L10n.text(.actionOK)) { model.dismissSlotWaitMessage(id) }.controlSize(.small)
+            }
+            .accessibilityIdentifier("slotWaitNotice")
+        }
         if model.compareSelectionCount > 0 {
             NoticeBox(symbol: "chart.bar.xaxis", symbolColor: Palette.accentText,
                       text: model.canCompare ? L10n.format(.compareSelectedCount, String(model.compareSelectionCount))
@@ -595,6 +613,8 @@ struct ServersCard: View {
             inCompare: model.isInCompareSelection(id),
             canCompareNow: model.canCompare,
             openCompare: { if model.beginComparison() { openWindow(id: ServerCompareWindow.id) } },
+            waitOffer: model.slotWaitMenuOffer(for: id),
+            startWait: { presenter.startWait(id) },
             moveUp: model.canMoveServer(id: id, .up) ? { model.moveServer(id: id, .up) } : nil,
             moveDown: model.canMoveServer(id: id, .down) ? { model.moveServer(id: id, .down) } : nil,
             details: { presenter.details(id) },
@@ -1114,6 +1134,10 @@ struct ServerRowView: View {
             }
             Divider()
         }
+        if actions.waitOffer != .hidden {
+            Button(L10n.text(.waitStart), action: actions.startWait).disabled(actions.waitOffer != .available)
+            Divider()
+        }
         if actions.fix != nil {
             ForEach(actions.fixActions) { action in
                 Button(action.title, action: action.run)
@@ -1157,6 +1181,7 @@ struct ServerRowView: View {
     /// §32: note, appeal status and follow-up reminder; each opens the details.
     @ViewBuilder
     private var badges: some View {
+        if actions.waitOffer == .waiting { SlotWaitBadge() }
         if let badge = actions.steamBadge {
             Text(badge.title)
                 .font(.system(size: 10, weight: .semibold))

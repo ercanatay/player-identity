@@ -815,6 +815,36 @@ Sunucu listesinde **2–4** satıra ⌘ ile tıkla (veya satır menüsünde *Kar
 
 Görseller: üst üste ping–zaman çizgileri, kayıp % çubukları ve **7 günlük yoğunluk ısı haritası** (saat × sunucu, ortalama oyuncu; 50'den az örneği olan sunucu gridir). **Öneri:** puan = p95 ping + 20 × kayıp % + (çevrimiçi < %95 ise 50); en düşük önerilir; **banlı** (ban kontrolü ya da son teşhis `banned` / `rangeBanned`) veya **ulaşılamayan** sunucu asla önerilmez ve satırında yazar; ±5 içindeki puanlar → *Belirgin fark yok.* Hiç ölçülmemiş kayıp puana bir şey katmaz, "—" görünür. **PNG** (içeriğin görüntüsü) ve **CSV** dışa aktarma; adlarda adres bulunmaz (IP veya host içeren etiket *Sunucu N* olur).
 
+## Boş yer beklemesi (2.32)
+Sunucu **doluyken** (`players ≥ maxPlayers`) **Yer açılınca haber ver** (satır menüsü, sunucu ayrıntıları, menü çubuğu sunucu alt menüsü) bir bekleme başlatır. Sheet'te **gereken boş yer** (1–4, varsayılan 1), **en uzun bekleme** (15 dk / **30 dk** / 1 sa / 2 sa) ve **botları boş say** (varsayılan kapalı) seçilir. Son ban kararı banned / rangeBanned ise "Yine de bekle?" diye sorar. En fazla **üç bekleme**; aynı sunucuda ikincisi açılmaz, çalışan gösterilir.
+
+| Konu | Davranış |
+|---|---|
+| İzleme | A2S_INFO her **10 sn** (Ayarlar › Bildirimler'de 5–30 sn); boş yer = `maxPlayers − players` (+ sayılıyorsa `bots`) |
+| Yanıtsızlık | Ardışık 3 yanıtsız sorgu → "yanıt yok", bekleme sürer; 5 dk yanıtsızlık → biter ("Sunucu yanıt vermiyor") |
+| Süre ve uyku | Süre **duvar saatiyle** sayılır; Mac uyurken sorgu durur; uyanınca süre dolmuşsa biter ("Süre doldu") |
+| Yer açılınca | **Zamana duyarlı** bildirim "X sunucusunda yer açıldı (N/M) — harita …": **Katıl**, **Beklemeye devam**, **Bitir**; Katıl onaylarıyla birlikte normal katılma akışına gider; **oyun kendiliğinden başlamaz**, kimliğe dokunulmaz |
+| Yeniden doldu | 60 sn tepki yok ve sunucu yeniden doldu → bildirim güncellenir; Beklemeye devam bir sonraki dolu → boş geçişini yeniden kurar |
+| Sessiz saatler | Uygulanmaz (beklemeyi sen başlattın); **Beklemeler sessiz saatlere uysun** açıksa uygulanır |
+| Açık kalma | Menü çubuğu modunda pencere kapalıyken sürer; simge yoksa son pencerede "arka planda açık kalsın mı?" sorar (Evet: bu oturum için simge); bekleme varken çıkış önce sorar |
+| `waits.json` | Beklemeleri geri yüklemek için kullanılmaz; çökme sonrası pencere beklemelerin yarıda kaldığını bildirir |
+
+Arayüz: satırda ⏳, ayrıntılarda bekleme kartı, menü çubuğunda **Bitir** düğmeli "Beklemeler (N)", geçmişte `waitEnded` olayları. CLI: `playeridentityctl wait <host[:port]> [--slots 1..4] [--timeout 15m|30m|1h|2h] [--interval 5..30] [--count-bots] [--json]` (çıkış 0 yer var, 3 süre doldu, 4 sunucu yanıtsız; oyunu başlatmaz). URL: `playeridentity://wait?host=…&port=…&slots=2` yalnız sheet'i açar. App Intent: *Boş yer bekle*.
+
+## Harita kuralları (2.32)
+**Sunucu ayrıntıları › Bildirimler › Harita kuralları** (tek sunucu) ve **Ayarlar › Bildirimler › Harita kuralları (tüm izlenenler)**. Bir kural: haritalar (tam ad veya sonda `*`, örn. `de_*`; büyük/küçük harf duyarsız; **kural başına 20, toplam 50 kural**), isteğe bağlı **en az oyuncu** (0–64) ve **en az boş yer** (0–4), açık/kapalı. Harita alanı `metrics.jsonl`'daki adları önerir.
+
+| Konu | Davranış |
+|---|---|
+| Değerlendirme | **İzlenen** sunucuların normal izleme kontrollerinde; **ek sorgu yok** |
+| Tetik | **Harita oturumu başına bir kez** (harita adı değişene kadar), tüm koşullar ilk kez sağlanınca; aynı haritadaki sonraki kontroller tekrarlamaz |
+| Taban çizgisi | İlk gözlem bildirim üretmez; sunucu zaten eşleşen haritadayken oluşturulan / açılan kural sessizdir — editör "Şu anda zaten de_dust2'de (12/20)." der |
+| İzlenmeyen sunucu | Kural çalışmaz; editör "Kurallar yalnız izlenen sunucularda çalışır. İzlemeyi aç?" diye önerir |
+| Bildirim | "X → de_dust2 (14/20)": **Katıl** ve sunucu doluysa **Yer açılınca haber ver** (§89 sheet'i); sessiz saatler ve sunucunun modu (§56) uygulanır |
+| Geçmiş | `mapRuleMatched` |
+| Senkron | `map-rules.json` §71 senkron dosyasında gider; kural `id` bazında son değişiklik kazanır |
+| CLI | `playeridentityctl maprules list \| add (--server <host[:port]> \| --all-watched) --maps a,b [--min-players N] [--min-free-slots N] \| remove <id> [--json]` |
+
 ## Erişilebilirlik ve klavye
 | Tuş | Nerede | Eylem |
 |---|---|---|

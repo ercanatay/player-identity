@@ -148,6 +148,8 @@ Earlier releases are listed in [`CHANGELOG.md`](CHANGELOG.md).
 | **Automation** | `playeridentityctl` CLI, `playeridentity://` URL scheme and five Shortcuts/Siri actions |
 | **Diagnosis** | Step-by-step probe with engine-log evidence, a 7/30-day verdict trend, menu bar runs and a shareable masked report |
 | **Connection quality** | 15/30/60 s test of loss, jitter and delay on three layers (gateway ICMP, server-IP ICMP, A2S_INFO) with a rating and one diagnosis sentence (2.31) |
+| **Map rules** | "Tell me when de_dust2 (or de_*) comes up" on watched servers, optional minimum players / free slots, once per map session, Join from the notification, synced between Macs (2.32) |
+| **Free-slot wait** | While a server is full: a time-sensitive notification (Join / Keep Waiting / End) when slots open, A2S_INFO every 10 s, up to three waits, never joins by itself (2.32) |
 | **Server comparison** | 2–4 servers side by side (history 24 h / 7 d or live 30 s): median/p95 ping, online ratio, players, busiest hour, quality badge, overlaid ping lines, loss bars, busy-hours heat map, a recommendation, PNG/CSV export without addresses (2.31) |
 | **Route test** | `traceroute` rounds with per-stop loss/median, rate-limited stops shown gray, persistent loss or delay jumps found, optional network owner (2.31) |
 | **Diagnostics** | Redacted support bundle (ZIP) |

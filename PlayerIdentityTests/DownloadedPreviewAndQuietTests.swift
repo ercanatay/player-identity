@@ -104,7 +104,7 @@ final class QuietNotificationTests: XCTestCase {
             case .ban: policy.banChanges = false
             case .online: policy.onlineChanges = false
             case .map: policy.mapChanges = false
-            case .general: break
+            case .general, .mapRule: break
             }
             for category in [NotificationCategory.ban, .online, .map, .general] {
                 let count = await sent(policy, hour: 12, category)

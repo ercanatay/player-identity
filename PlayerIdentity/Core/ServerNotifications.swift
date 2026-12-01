@@ -109,10 +109,12 @@ extension NotificationPolicy {
             policy.banChanges = true
             policy.onlineChanges = true
             policy.mapChanges = true
+            policy.mapRules = true
         case .bansOnly:
             policy.banChanges = true
             policy.onlineChanges = false
             policy.mapChanges = false
+            policy.mapRules = false
         case .off:
             policy.master = false
         }

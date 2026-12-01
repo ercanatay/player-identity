@@ -44,7 +44,7 @@ final class DisplayTextTests: XCTestCase {
     func testHistoryTexts() throws {
         let t0 = Date(timeIntervalSince1970: 1_793_000_000)
         try inLanguage("tr") {
-            XCTAssertEqual(HistoryKind.allCases.map(HistoryText.kind).count, 21)   // §32 `appeal`, §36 `note`, §42 watch ×5, §43 `configOverrideRemoved`, §64 `diagnose`, §86 `qualityTest`, §87 `routeTest`
+            XCTAssertEqual(HistoryKind.allCases.map(HistoryText.kind).count, 23)   // §32 `appeal`, §36 `note`, §42 watch ×5, §43 `configOverrideRemoved`, §64 `diagnose`, §86 `qualityTest`, §87 `routeTest`, §89 `waitEnded`, §90 `mapRuleMatched`
             XCTAssertEqual(HistoryText.kind(.banAppeared), "Ban başladı")
             XCTAssertEqual(HistoryText.change(HistoryEntry(ts: t0, kind: .banAppeared, old: nil, new: "ipBanned")), "IP ban")
             XCTAssertEqual(HistoryText.change(HistoryEntry(ts: t0, kind: .banLifted, old: "ipBanned", new: "ipOk")),

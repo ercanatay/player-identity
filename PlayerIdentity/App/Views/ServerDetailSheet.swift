@@ -90,6 +90,7 @@ struct ServerDetailSheet: View {
                     ConnectionDiagnosisSection(model: model, serverID: serverID)
                     Divider()
                     ServerDetailsSection(model: model, serverID: serverID)
+                    SlotWaitSection(model: model, serverID: serverID)
                     Divider()
                     GameTrackerSection(model: model, serverID: serverID)
                     Divider()
@@ -100,6 +101,7 @@ struct ServerDetailSheet: View {
                     watchSection
                     Divider()
                     ServerNotificationSection(draft: $notifications)
+                    MapRulesSection(model: model, scope: .server(serverID))
                     Divider()
                     notesSection
                     Divider()

@@ -84,7 +84,7 @@ struct PlayerIdentityApp: App {
         }
 
         // §30 status item (only while "Show in menu bar" is on); the Dock icon stays (V1).
-        MenuBarExtra(isInserted: Binding(get: { appDelegate.model.menuBarEnabled },
+        MenuBarExtra(isInserted: Binding(get: { appDelegate.model.menuBarVisible },
                                          set: { appDelegate.model.menuBarEnabled = $0 })) {
             MenuBarMenu(model: appDelegate.model)
         } label: {
@@ -132,8 +132,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// §30: in menu bar mode closing the window keeps the app running.
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
-        TerminationPolicy.quitsAfterLastWindowClosed(menuBarEnabled: model.menuBarEnabled)
+        switch TerminationPolicy.lastWindowDecision(menuBarVisible: model.menuBarVisible, activeWaits: model.slotWaits.count) {
+        case .quit:
+            return true
+        case .stayRunning:
+            return false
+        case .askAboutWaits:
+            // §89.3 "A wait is running; keep the app open in the background?" Yes → the menu bar icon shows this session.
+            let alert = NSAlert()
+            alert.alertStyle = .informational
+            alert.messageText = L10n.text(.waitBackgroundTitle)
+            alert.informativeText = L10n.text(.waitBackgroundMessage)
+            alert.addButton(withTitle: L10n.text(.waitBackgroundKeep))
+            alert.addButton(withTitle: L10n.text(.waitBackgroundQuit))
+            if alert.runModal() == .alertFirstButtonReturn {
+                model.keepRunningForWaits()
+                return false
+            }
+            waitQuitConfirmed = true
+            return true
+        }
     }
+
+    /// The user just answered "Quit" to the background question: the quit does not ask about the waits again.
+    private var waitQuitConfirmed = false
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         if TerminationPolicy.needsConfirmation(hasUnsavedChanges: model.hasUnsavedChanges) {
@@ -146,6 +168,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard alert.runModal() == .alertFirstButtonReturn else { return .terminateCancel }
         }
         let model = self.model
+        // §89.3 a running wait ends with the app: ask once.
+        if TerminationPolicy.needsWaitConfirmation(activeWaits: model.slotWaits.count, alreadyConfirmed: waitQuitConfirmed) {
+            let alert = NSAlert()
+            alert.alertStyle = .warning
+            alert.messageText = L10n.text(.waitQuitTitle)
+            alert.informativeText = L10n.format(.waitQuitMessage, String(model.slotWaits.count))
+            alert.addButton(withTitle: L10n.text(.quitConfirm))
+            alert.addButton(withTitle: L10n.text(.actionCancel))
+            guard alert.runModal() == .alertFirstButtonReturn else { return .terminateCancel }
+        }
+        model.endAllSlotWaitsForQuit()
         // §76.3: a broker this app started does not outlive the app.
         model.releaseOwnedSteamBrokers()
         // §74: an engine install is never cut off: a download/extraction is cancelled (temporary files removed), a

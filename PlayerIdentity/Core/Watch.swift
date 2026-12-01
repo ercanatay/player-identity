@@ -11,6 +11,9 @@ struct WatchSnapshot: Codable, Sendable, Equatable {
     /// When the server stopped answering (set while offline).
     var offlineSince: Date?
     var observedAt: Date
+    /// §90.3 the map rules seen / fired in the current map session (absent in older files).
+    var ruleSeen: [UUID]? = nil
+    var ruleFired: [UUID]? = nil
 }
 
 /// A change of a watched server.

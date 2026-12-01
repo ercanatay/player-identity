@@ -813,6 +813,36 @@ A silent target is normal for game servers ("if the earlier stops are fine, it i
 
 Pictures: overlaid ping-over-time lines, loss % bars, and a **7-day busy-hours heat map** (hour × server, average players; a server with fewer than 50 samples is gray). **Recommendation:** score = p95 ping + 20 × loss % + (online < 95 % ? 50 : 0); the lowest is recommended; a **banned** server (ban check, or the newest diagnosis `banned` / `rangeBanned`) or an **unreachable** one is never recommended and says so; scores within ±5 → *No clear difference.* A loss that was never measured adds nothing and shows "—". **Export PNG** (a picture of the content) and **CSV**; names never carry an address (a label that is or contains an IP or the host becomes *Server N*).
 
+## Free-slot wait (2.32)
+While a server is **full** (`players ≥ maxPlayers`), **Notify When a Slot Opens** (row menu, server details, menu bar server submenu) starts a wait. The sheet asks for **free slots needed** (1–4, default 1), **wait at most** (15 min / **30 min** / 1 h / 2 h) and **count bots as free slots** (off by default). A last ban decision of banned / rangeBanned asks "Wait anyway?". **Three waits** at most; a second wait on one server shows the running one.
+
+| Topic | Behaviour |
+|---|---|
+| Watching | A2S_INFO every **10 s** (5–30 s in Settings › Notifications); free slots = `maxPlayers − players` (+ `bots` if counted) |
+| Silence | 3 unanswered queries in a row → "no answer", the wait goes on; 5 minutes of silence → it ends ("The server is not responding") |
+| Time and sleep | The limit is **wall-clock time**; queries stop while the Mac sleeps; waking up past the limit ends the wait ("Time is up") |
+| Slot opens | **Time-sensitive** notification "A slot opened on X (N/M) — map …" with **Join**, **Keep Waiting**, **End**; Join uses the normal join flow with its confirmations; **the game never starts by itself** and the identity is never touched |
+| Refilled | No reaction within 60 s and the server filled again → the notification is updated; Keep Waiting re-arms the next full → free transition |
+| Quiet hours | Not applied (you started the wait) unless **Waits follow quiet hours** is on |
+| Staying open | Runs with the window closed in menu bar mode; without the icon the last window asks whether the app stays open (Yes: icon for this session); quitting with a wait asks first |
+| `waits.json` | Not used to restore waits; after a crash the window reports that waits were cut off |
+
+Interface: ⏳ on the row, a wait card in the details, "Waits (N)" with **End** in the menu bar, `waitEnded` history events. CLI: `playeridentityctl wait <host[:port]> [--slots 1..4] [--timeout 15m|30m|1h|2h] [--interval 5..30] [--count-bots] [--json]` (exit 0 slot free, 3 time is up, 4 server silent; never starts the game). URL: `playeridentity://wait?host=…&port=…&slots=2` opens the sheet only. App Intent: *Wait for a Free Slot*.
+
+## Map rules (2.32)
+**Server details › Notifications › Map rules** (one server) and **Settings › Notifications › Map rules (all watched servers)**. A rule: maps (exact name, or a trailing `*` such as `de_*`; not case sensitive; **20 per rule, 50 rules** in all), optional **minimum players** (0–64) and **minimum free slots** (0–4), on/off. The map field suggests names from `metrics.jsonl`.
+
+| Topic | Behaviour |
+|---|---|
+| Evaluation | In the normal watch checks of **watched** servers; **no extra query** |
+| Trigger | **Once per map session** (until the map name changes), when all conditions are first met; later checks on the same map do not repeat it |
+| Baseline | The first observation never notifies; a rule created / turned on while the server is already on a matching map is silent — the editor says "Right now already on de_dust2 (12/20)." |
+| Unwatched server | The rule does not run; the editor offers "Rules only run on watched servers. Turn watching on?" |
+| Notification | "X → de_dust2 (14/20)" with **Join**, and **Notify When a Slot Opens** (§89 sheet) while the server is full; quiet hours and the server's mode (§56) apply |
+| History | `mapRuleMatched` |
+| Sync | `map-rules.json` rides in the §71 sync file; per rule id the newest change wins |
+| CLI | `playeridentityctl maprules list \| add (--server <host[:port]> \| --all-watched) --maps a,b [--min-players N] [--min-free-slots N] \| remove <id> [--json]` |
+
 ## Accessibility and keyboard
 | Key | Where | Action |
 |---|---|---|

@@ -5,6 +5,25 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.32.0] - 2026-12-02
+
+### Added
+- **Free-slot wait** (spec §89): while a server is full (`players ≥ maxPlayers`), **Notify When a Slot Opens** in the server row menu, in the details and in the menu bar server submenu opens a sheet — **free slots needed** 1–4 (default 1), **wait at most** 15 min / 30 min (default) / 1 h / 2 h, **count bots as free slots** (off). If the last ban decision is banned / rangeBanned it asks "You are banned on this server; you may not get in even if a slot opens. Wait anyway?". At most **three waits** at a time; a second wait on the same server shows the running one.
+- **Watching:** A2S_INFO every **10 s** (5–30 s in Settings › Notifications). Free slots = `maxPlayers − players` (+ `bots` when counted). Three unanswered queries in a row show "no answer" and the wait goes on; five minutes without an answer end it ("The server is not responding"). The time limit is **wall-clock time**: while the Mac sleeps the queries stop, and waking up past the limit ends the wait ("Time is up").
+- **When a slot opens:** a **time-sensitive** notification "A slot opened on X (N/M) — map de_dust2" with **Join**, **Keep Waiting** and **End**. Join goes through the normal join flow (GoldSrc 48 / Steam confirmations included); the game **never** starts by itself and the identity is never touched. If nobody reacts for 60 s and the server fills again, the notification is updated ("The slot filled again; still waiting."). Quiet hours do not hold it back, because you started the wait — unless **Waits follow quiet hours** (Settings, off by default) is on.
+- **The app has to stay open:** the wait keeps running with the window closed in menu bar mode. Without the menu bar icon, closing the last window asks "A wait is running; keep the app open in the background?" (Yes shows the menu bar icon for this session). Quitting with a running wait asks first.
+- **Interface:** ⏳ on the server row, a wait card in the details (players, time left), "Waits (N)" in the menu bar with an **End** button per wait, `waitEnded` history events (`joined`, `ended`, `timeout`, `noResponse`, `interrupted`, `quit`, `serverRemoved`).
+- **`waits.json`** only records that waits were cut off: waits are **not** restored after a restart; after a crash the main window says "N wait(s) were cut off … and ended".
+- **CLI** `playeridentityctl wait <host[:port]> [--slots 1..4] [--timeout 15m|30m|1h|2h] [--interval 5..30] [--count-bots] [--json]` — blocks; exit 0 a slot is free, 3 time is up, 4 the server does not answer. It never starts the game.
+- **URL** `playeridentity://wait?host=…&port=…&slots=2` opens the start sheet (it never starts a wait). **App Intent** "Wait for a Free Slot" (defaults; a ban decision, a second or a fourth wait are refused).
+- **Map rules** (spec §90): server details › Notifications › **Map rules**, and Settings › Notifications › **Map rules (all watched servers)**: list, add, edit, delete, on/off. A rule names maps (exact, or ending in `*` like `de_*`; not case sensitive; 20 per rule, 50 rules in all) and optionally **at least N players** (0–64) and **at least N free slots** (0–4). The map field suggests the map names seen in `metrics.jsonl`.
+- **How it runs:** rules ride on the existing watch checks of **watched** servers (no query of their own). A rule fires **once per map session** (until the map name changes), when all its conditions are first met. The first observation (baseline) never notifies; a rule created or turned on while the server is already on a matching map stays silent and the editor says "Right now already on de_dust2 (12/20)." A rule of an unwatched server does not run: the editor offers "Rules only run on watched servers. Turn watching on?".
+- **Notification** "X → de_dust2 (14/20)" with **Join**, and **Notify When a Slot Opens** (§89 start sheet) while the server is full; quiet hours and the server's notification mode (§56) apply, the general "map changes" switch does not (a rule is an explicit wish). History: `mapRuleMatched`.
+- **Sync (§71):** `map-rules.json` is part of the sync file (`mapRules` records; per rule id the newest change wins, a deletion deletes everywhere). Sync files without rules keep their old shape.
+- **CLI** `playeridentityctl maprules list | add (--server <host[:port]> | --all-watched) --maps <a,b,de_*> [--min-players N] [--min-free-slots N] | remove <id> [--json]` edits `map-rules.json`; the running app reads it at its next check.
+- 30 new localization keys (`maprule.*`, `history.kind.mapRuleMatched`).
+- 60 new localization keys (`wait.*`, `settings.wait*`, `history.kind.waitEnded`, `intent.wait.*`).
+
 ## [2.31.0] - 2026-12-01
 
 ### Added

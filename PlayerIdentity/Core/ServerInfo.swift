@@ -43,10 +43,12 @@ struct ServerInfo: Codable, Sendable, Equatable {
     var game: String?
     /// §75.1 the address string of a GoldSrc legacy reply: kept in the model, never used to launch or connect.
     var reportedAddress: String?
+    /// §89.3 number of bots the reply reports (`nil` when the reply has no such field); only read for "count bots as free".
+    var bots: Int?
 
     init(name: String? = nil, map: String? = nil, players: Int? = nil, maxPlayers: Int? = nil, pingMillis: Int? = nil,
          serverProtocol: ServerProtocol = .unknown, protocolVersion: Int? = nil, folder: String? = nil,
-         game: String? = nil, reportedAddress: String? = nil) {
+         game: String? = nil, reportedAddress: String? = nil, bots: Int? = nil) {
         self.name = name
         self.map = map
         self.players = players
@@ -57,6 +59,16 @@ struct ServerInfo: Codable, Sendable, Equatable {
         self.folder = folder
         self.game = game
         self.reportedAddress = reportedAddress
+        self.bots = bots
+    }
+
+    /// `bots` is a live reading for §89 only: it is neither stored nor part of the equality (a changing bot count is
+    /// no change of the record).
+    static func == (lhs: ServerInfo, rhs: ServerInfo) -> Bool {
+        lhs.name == rhs.name && lhs.map == rhs.map && lhs.players == rhs.players && lhs.maxPlayers == rhs.maxPlayers
+            && lhs.pingMillis == rhs.pingMillis && lhs.serverProtocol == rhs.serverProtocol
+            && lhs.protocolVersion == rhs.protocolVersion && lhs.folder == rhs.folder && lhs.game == rhs.game
+            && lhs.reportedAddress == rhs.reportedAddress
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -162,7 +174,9 @@ enum ServerInfoParser {
             guard reader.string() != nil, reader.string() != nil, reader.skip(1 + 4 + 4 + 1 + 1) else { return partial() }
         }
         // VAC, bots
-        guard reader.skip(2), !reader.failed else { return partial() }
+        guard reader.skip(1) else { return partial() }
+        info.bots = reader.byte().map(Int.init)
+        guard !reader.failed else { return partial() }
         guard goldSrcProtocols.contains(protocolByte) else { return partial() }
         info.serverProtocol = .goldsrc48
         return ServerInfoInspection(info: info, malformed: false, trailingBytes: reader.bytes.count)
@@ -184,6 +198,7 @@ enum ServerInfoParser {
         info.players = reader.byte().map(Int.init)
         info.maxPlayers = reader.byte().map(Int.init)
         guard !reader.failed else { return partial() }
+        info.bots = reader.byte().map(Int.init)          // §89: the next field; absent in a short reply
         // §75.2: 49 → `source49`; 48 → `goldsrc48` (a GoldSrc 48 server's Source-layout reply); anything else decides
         // nothing.
         switch protocolByte {

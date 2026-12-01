@@ -18,6 +18,24 @@ enum TerminationPolicy {
 
     static func resetForTesting() { terminatingForUpdate = false }
 
+    /// §89.3 what closing the last window does.
+    enum LastWindowDecision: Equatable {
+        case quit
+        case stayRunning
+        /// No menu bar icon and a wait is running: ask whether the app stays open in the background.
+        case askAboutWaits
+    }
+
+    static func lastWindowDecision(menuBarVisible: Bool, activeWaits: Int) -> LastWindowDecision {
+        if menuBarVisible { return .stayRunning }
+        return activeWaits > 0 ? .askAboutWaits : .quit
+    }
+
+    /// §89.3 quitting with a running wait asks first (not again when the user just chose to quit).
+    static func needsWaitConfirmation(activeWaits: Int, alreadyConfirmed: Bool) -> Bool {
+        activeWaits > 0 && !alreadyConfirmed && !terminatingForUpdate
+    }
+
     /// §30: the app quits with its last window, except in menu bar mode.
     static func quitsAfterLastWindowClosed(menuBarEnabled: Bool) -> Bool {
         !menuBarEnabled

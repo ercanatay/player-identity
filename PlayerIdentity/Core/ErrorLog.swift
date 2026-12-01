@@ -9,6 +9,8 @@ enum ErrorLogArea: String, Codable, Sendable, CaseIterable {
     case backup
     case metrics
     case watch
+    /// §89.5: `waits.json` could not be written.
+    case slotWait
     case login
     /// §60: a menu bar copy did not reach the clipboard.
     case clipboard

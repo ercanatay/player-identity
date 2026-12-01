@@ -18,6 +18,8 @@ enum IntentFailure: Error, Sendable, Equatable {
     case noNetwork
     /// §66.4 the clipboard did not take the report.
     case clipboard
+    /// §89.6 "Wait for a Free Slot" did not start (server not full, a wait there, three waits, or a ban decision).
+    case waitRefused
 }
 
 /// §66.4 short result text of "Diagnose Server": `CID ban · 1,2 sn` (the menu bar line of §65.2).

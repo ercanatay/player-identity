@@ -6,6 +6,8 @@ enum NotificationCategory: String, Sendable, Equatable {
     case ban
     case online
     case map
+    /// §90 a map rule matched (a rule is an explicit wish: the category switches do not apply).
+    case mapRule
 }
 
 /// §45 quiet-hours window in minutes since midnight; may cross midnight (23:00–08:00).
@@ -47,6 +49,7 @@ struct NotificationPolicy: Sendable, Equatable {
     var banChanges = true
     var onlineChanges = true
     var mapChanges = true
+    var mapRules = true
     var quiet = QuietHours(enabled: false, start: QuietHours.defaultStart, end: QuietHours.defaultEnd)
 
     func allows(_ category: NotificationCategory, at date: Date, calendar: Calendar = .current) -> Bool {
@@ -56,6 +59,7 @@ struct NotificationPolicy: Sendable, Equatable {
         case .ban: return banChanges
         case .online: return onlineChanges
         case .map: return mapChanges
+        case .mapRule: return mapRules
         }
     }
 }

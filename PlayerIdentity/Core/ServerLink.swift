@@ -8,6 +8,38 @@ enum ServerLink {
     static let addAction = "add"
     /// §69.2 `playeridentity://show` (the widget): only brings up the main window.
     static let showAction = "show"
+    /// §89.6 `playeridentity://wait?host=…&port=…&slots=2`: opens the start sheet of the free-slot wait (never starts it).
+    static let waitAction = "wait"
+
+    static func isWaitLink(_ url: URL) -> Bool {
+        guard url.scheme?.lowercased() == scheme,
+              let components = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return false }
+        return action(of: components) == waitAction
+    }
+
+    struct WaitLink: Sendable, Equatable {
+        var host: String
+        var port: Int
+        var slots: Int
+    }
+
+    /// `host` is required; `port` defaults to 27015; `slots` 1–4 (default 1; anything else is clamped into the range).
+    static func parseWait(_ url: URL) -> Result<WaitLink, Failure> {
+        guard url.scheme?.lowercased() == scheme,
+              let components = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
+            return .failure(.unsupportedScheme(url.absoluteString))
+        }
+        guard action(of: components) == waitAction else { return .failure(.unsupportedAction(action(of: components))) }
+        let items = components.queryItems ?? []
+        func last(_ name: String) -> String? {
+            items.last { $0.name.lowercased() == name }?.value?.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        guard let raw = last("host"), !raw.isEmpty else { return .failure(.noHost) }
+        let token = hasPort(raw) ? raw : (last("port").flatMap { $0.isEmpty ? nil : raw + ":" + $0 } ?? raw)
+        guard let parsed = CLIHostPort.parse(token) else { return .failure(.noHost) }
+        let slots = last("slots").flatMap(Int.init) ?? 1
+        return .success(WaitLink(host: parsed.host, port: parsed.port, slots: SlotWaitSettings(slots: slots).slots))
+    }
 
     /// `playeridentity://show` or `playeridentity:show`.
     static func isShowLink(_ url: URL) -> Bool {

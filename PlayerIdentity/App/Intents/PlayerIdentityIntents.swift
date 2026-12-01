@@ -72,6 +72,7 @@ struct IntentError: Error, CustomLocalizedStringResourceConvertible {
         case .noDiagnosis: return LocalizedStringResource("intent.error.noDiagnosis")
         case .noNetwork: return LocalizedStringResource("intent.error.noNetwork")
         case .clipboard: return LocalizedStringResource("intent.error.clipboard")
+        case .waitRefused: return LocalizedStringResource("intent.error.waitRefused")
         }
     }
 }
@@ -262,6 +263,30 @@ struct TestConnectionQualityIntent: AppIntent {
         case .success(let record):
             return .result(value: record.verdict.rawValue,
                            dialog: IntentDialog(stringLiteral: L10n.format(.intentQualityDialog, server.label, record.summary)))
+        case .failure(let failure):
+            throw IntentError(failure: failure)
+        }
+    }
+}
+
+/// §89.6 "Wait for a Free Slot": starts a wait with the default settings (1 slot, 30 minutes, bots not counted) on a
+/// full server. A ban decision, a second wait on the server or a fourth wait is refused: the app asks about those. The
+/// game never starts.
+struct WaitForSlotIntent: AppIntent {
+    static let title = LocalizedStringResource("intent.wait.title")
+
+    @Parameter(title: LocalizedStringResource("intent.parameter.server"))
+    var server: ServerEntity
+
+    @Dependency private var model: AppModel
+
+    init() {}
+
+    @MainActor
+    func perform() async throws -> some IntentResult & ReturnsValue<String> & ProvidesDialog {
+        switch await model.startSlotWaitForIntent(server.id) {
+        case .success:
+            return .result(value: "waiting", dialog: IntentDialog(stringLiteral: L10n.format(.intentWaitStarted, server.label)))
         case .failure(let failure):
             throw IntentError(failure: failure)
         }

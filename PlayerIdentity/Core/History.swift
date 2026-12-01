@@ -32,6 +32,10 @@ enum HistoryKind: String, Codable, Sendable, CaseIterable {
     case qualityTest
     /// §87: a route test finished (`new` = verdict, `host` = target).
     case routeTest
+    /// §89: a free-slot wait ended (`new` = the reason, `host` = the server).
+    case waitEnded
+    /// §90: a map rule matched (`new` = the map, `old` = the rule id, `note` = players).
+    case mapRuleMatched
 }
 
 /// One line of `history.jsonl`: `{ts, kind, serverID?, host?, old?, new?, note?, profileID?, profileName?, durationMs?}`.
@@ -204,7 +208,7 @@ struct HistoryState: Sendable, Equatable {
         case .banLifted: if let id = entry.serverID { bans[id] = nil }
         case .appUpdateAvailable: updateVersion = entry.new
         case .apply, .fixAttempt, .appeal, .note, .watchBanAppeared, .watchBanLifted, .watchOffline, .watchOnline,
-             .watchMapChanged, .configOverrideRemoved, .diagnose, .qualityTest, .routeTest: break
+             .watchMapChanged, .configOverrideRemoved, .diagnose, .qualityTest, .routeTest, .waitEnded, .mapRuleMatched: break
         }
     }
 }

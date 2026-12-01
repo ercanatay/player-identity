@@ -301,6 +301,8 @@ enum HistoryKindStyle {
         case .diagnose: return "stethoscope"
         case .qualityTest: return "waveform.path.ecg"
         case .routeTest: return "point.topleft.down.to.point.bottomright.curvepath"
+        case .waitEnded: return "hourglass"
+        case .mapRuleMatched: return "map"
         }
     }
 
@@ -324,6 +326,10 @@ enum HistoryKindStyle {
             }
         case .routeTest:
             return RouteVerdict(rawValue: entry.new ?? "") == .ok ? .green : .orange
+        case .mapRuleMatched:
+            return .green
+        case .waitEnded:
+            return SlotWaitEndReason(rawValue: entry.new ?? "") == .joined ? .green : .neutral
         }
     }
 }

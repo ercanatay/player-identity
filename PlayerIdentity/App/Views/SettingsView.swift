@@ -216,10 +216,28 @@ struct NotificationSettingsSection: View {
                     SettingsSwitch(title: L10n.text(.settingsQuietHours), hint: L10n.text(.settingsQuietNote),
                                    isOn: $model.quietHoursEnabled, identifier: "settingsQuietHours")
                 }
+                // §89.4 a slot notification is wanted, so quiet hours do not hold it back unless asked.
+                SettingsDivider()
+                SettingsCheckboxRow(symbol: "hourglass", title: L10n.text(.settingsWaitQuiet), isOn: $model.waitsFollowQuietHours)
+                    .help(L10n.text(.settingsWaitQuietCaption))
+                    .accessibilityHint(L10n.text(.settingsWaitQuietCaption))
+                SettingsDivider()
+                SettingsRow(symbol: "timer", title: L10n.text(.settingsWaitInterval), caption: L10n.text(.settingsWaitIntervalCaption)) {
+                    Picker(L10n.text(.settingsWaitInterval), selection: $model.slotWaitInterval) {
+                        ForEach([5, 10, 15, 20, 30], id: \.self) { Text(L10n.format(.settingsWaitSeconds, String($0))).tag($0) }
+                    }
+                    .labelsHidden()
+                    .fixedSize()
+                    .accessibilityIdentifier("settingsWaitInterval")
+                }
             }
             .disabled(!model.notificationsEnabled)
             .opacity(model.notificationsEnabled ? 1 : 0.45)
             .help(model.notificationsEnabled ? "" : L10n.text(.settingsNotificationsOffNote))
+            // §90.5 map rules for every watched server (a rule of one server lives in its details).
+            SettingsDivider()
+            MapRulesSection(model: model, scope: .allWatched, title: L10n.text(.mapruleAllWatchedTitle))
+                .padding(.vertical, Space.s2)
         }
         .task(id: model.notificationsEnabled) {
             if model.notificationsEnabled { await model.refreshNotificationPermission() }

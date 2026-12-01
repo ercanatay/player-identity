@@ -84,6 +84,12 @@ struct MenuBarMenu: View {
             Label(L10n.text(.actionCopied), systemImage: "checkmark")
         case .copyFailed:
             Label(L10n.text(.menuBarCopyFailed), systemImage: StatusLevel.red.symbolName)
+        case .waits(let lines):
+            Menu(L10n.format(.waitMenuTitle, String(lines.count))) {
+                ForEach(lines) { line in
+                    Button("\(line.text)  ·  \(L10n.text(.waitMenuEnd))") { model.endSlotWait(line.id, reason: .ended) }
+                }
+            }
         case .servers(let choices):
             Menu(L10n.text(.menuBarServers)) {
                 ForEach(choices) { choice in
@@ -116,6 +122,13 @@ extension MenuBarMenu {
             Text(line)
         case .qualityLine(let line):
             Text(line)
+        case .waitStart(let offer):
+            Button(L10n.text(offer == .waiting ? .waitCardTitle : .waitStart)) {
+                model.requestSlotWaitSheet(for: id)
+                openWindow(id: "main")
+                NSApp.activate(ignoringOtherApps: true)
+            }
+            .disabled(offer != .available)
         }
     }
 }
@@ -128,6 +141,7 @@ enum MenuBarText {
         case .diagnose(let enabled): return (L10n.text(.menuBarDiagnose), enabled)
         case .diagnosisLine(let line): return (line, false)
         case .qualityLine(let line): return (line, false)
+        case .waitStart(let offer): return (L10n.text(offer == .waiting ? .waitCardTitle : .waitStart), offer == .available)
         }
     }
 
@@ -181,6 +195,8 @@ struct MenuBarEvidenceView: View {
         case .copyRawID(let enabled): item(L10n.text(.menuBarCopyRawID), enabled: enabled)
         case .copied: item(L10n.text(.actionCopied), symbol: "checkmark", enabled: false)
         case .copyFailed: item(L10n.text(.menuBarCopyFailed), symbol: StatusLevel.red.symbolName, enabled: false)
+        case .waits(let lines):
+            item(L10n.format(.waitMenuTitle, String(lines.count)), shortcut: "▸")
         case .servers(let choices):
             item(L10n.text(.menuBarServers), shortcut: "▸")
             ForEach(choices) { choice in

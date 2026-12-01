@@ -58,6 +58,8 @@ struct AppDependencies {
     var qualityKinds: any InterfaceKindProviding = UnavailableInterfaceKindProvider()
     /// §87: the route test (the default runs no process and asks no DNS; real ones in `live()`).
     var routeRunner = RouteTestRunner()
+    /// §89: the A2S_INFO query of a free-slot wait (the default asks nothing; the real one in `live()`).
+    var slotWaitQuery: any SlotWaitQuerying = UnavailableSlotWaitQuery()
     /// §80/§81: GameTracker lookup of country and server information (the default makes no request).
     var gameTrackerFetcher: any GameTrackerFetching = UnavailableGameTrackerFetcher()
     /// §83.3 map image / banner download of the details panel (the default downloads nothing).
@@ -172,6 +174,7 @@ struct AppDependencies {
         deps.qualityGateway = SystemGatewayProvider()
         deps.qualityKinds = SystemInterfaceKindProvider()
         deps.routeRunner = RouteTestRunner(traceroute: SystemTracerouteRunner(), asn: CymruASNLookup())
+        deps.slotWaitQuery = UDPSlotWaitQuery()
         deps.gameTrackerFetcher = GameTrackerFetcher()
         deps.gameTrackerImageLoader = URLSessionGameTrackerImageLoader()
         deps.hoverPresenterFactory = { HoverPanelPresenter() }
@@ -599,6 +602,10 @@ final class AppModel {
         hoverPreviewsEnabled = dependencies.defaults.object(forKey: "hoverPreviewsEnabled") as? Bool ?? true
         routeShowsASN = dependencies.defaults.object(forKey: "routeShowsASN") as? Bool ?? false
         compareIDs = (dependencies.defaults.stringArray(forKey: "compareServerIDs") ?? []).compactMap(UUID.init(uuidString:))
+        slotWaitInterval = SlotWaitSettings(interval: dependencies.defaults.object(forKey: "slotWaitInterval") as? Int
+                                            ?? SlotWaitSettings.defaultInterval).interval
+        waitsFollowQuietHours = dependencies.defaults.object(forKey: "waitsFollowQuietHours") as? Bool ?? false
+        mapRules = MapRuleStore(fileURL: dependencies.paths.mapRulesFile).load()
         notificationsEnabled = dependencies.defaults.object(forKey: DefaultsKey.notificationsEnabled) as? Bool ?? true
         autoBackupEnabled = dependencies.defaults.object(forKey: DefaultsKey.autoBackupEnabled) as? Bool ?? true
         let defaults = dependencies.defaults
@@ -639,6 +646,7 @@ final class AppModel {
         refreshBackupInfo()
         observeSteamLifecycle()
         observeSystemWake()
+        recoverInterruptedWaits()
         reindexSpotlight()
         syncFolder = dependencies.defaults.string(forKey: DefaultsKey.syncFolder).flatMap {
             $0.isEmpty ? nil : URL(fileURLWithPath: $0, isDirectory: true)
@@ -962,10 +970,29 @@ final class AppModel {
         guard !checks.isEmpty else { return }
         var entries: [HistoryEntry] = []
         var contents: [NotificationContent] = []
+        reloadMapRules()
         for (id, check) in checks {
             guard let entry = servers.first(where: { $0.id == id }) else { continue }
-            let (next, events) = WatchTransitions.evaluate(previous: watchState[id], check: check)
+            let previous = watchState[id]
+            let (next, events) = WatchTransitions.evaluate(previous: previous, check: check)
             watchState[id] = next
+            // §90.3 map rules ride on the watch checks of watched servers: no query of their own. An unwatched server
+            // forgets its rule session, so watching it later starts from a silent baseline.
+            if let outcome = evaluateMapRules(for: entry, previous: previous, check: check) {
+                watchState[id]?.ruleSeen = Array(outcome.seen)
+                watchState[id]?.ruleFired = Array(outcome.fired)
+                for match in outcome.matches {
+                    entries.append(HistoryEntry(ts: check.checkedAt, kind: .mapRuleMatched, serverID: id, host: entry.host,
+                                                old: match.rule.id.uuidString, new: match.map,
+                                                note: "\(match.players.map(String.init) ?? "?")/\(match.maxPlayers.map(String.init) ?? "?")"))
+                    var content = MapRuleText.notification(for: match, serverID: id, label: entry.label, checkedAt: check.checkedAt)
+                    content.server = entry.notifications
+                    contents.append(content)
+                }
+            } else if !entry.watch {
+                watchState[id]?.ruleSeen = nil
+                watchState[id]?.ruleFired = nil
+            }
             guard entry.watch else { continue }
             for event in events {
                 // §56: the history entry is always written; an event below the server's thresholds is not notified.
@@ -1533,6 +1560,14 @@ final class AppModel {
     @discardableResult
     func handleOpenURL(_ url: URL) -> ServerLink.Outcome? {
         if ServerLink.isShowLink(url) { return nil }
+        if ServerLink.isWaitLink(url) {
+            // §89.6 only the confirmation sheet opens; a problem is reported like any link problem.
+            var outcome = ServerLink.Outcome()
+            outcome.failure = handleWaitLink(url)
+            guard outcome.failure != nil else { return nil }
+            serverLinkOutcome = outcome
+            return outcome
+        }
         return handleServerLink(url)
     }
 
@@ -1962,9 +1997,10 @@ final class AppModel {
         let choices = servers.map { entry in
             MenuBarServerChoice(id: entry.id, label: entry.label, cid: menuBarCID(for: entry.id),
                                 canRecheck: canRecheckServer(entry.id), canDiagnose: canDiagnoseFromMenuBar(entry.id),
-                                diagnosis: menuBarDiagnoses[entry.id], qualityLine: qualityMenuLine(for: entry.id))
+                                diagnosis: menuBarDiagnoses[entry.id], qualityLine: qualityMenuLine(for: entry.id),
+                                waitOffer: slotWaitMenuOffer(for: entry.id))
         }
-        return MenuBarQuickMenu.items(enabled: menuBarEnabled, statusTitle: menuBarPresentation.title,
+        return MenuBarQuickMenu.items(enabled: menuBarVisible, waits: slotWaitMenuLines, statusTitle: menuBarPresentation.title,
                                       lastChecked: lastChecked, servers: choices, selected: selectedServerID,
                                       rawID: menuBarRawID, feedback: menuBarCopyFeedback, now: deps.now())
     }
@@ -2163,6 +2199,7 @@ final class AppModel {
 
     /// §86.3 the Mac goes to sleep: every running test ends ("the Mac went to sleep, the test was interrupted").
     func systemWillSleep() {
+        slotWaitsPaused = true                                 // §89.3 the queries stop while the Mac sleeps
         for id in qualityTasks.keys {
             qualitySleepInterrupted.insert(id)
             qualityTasks[id]?.cancel()
@@ -2414,6 +2451,373 @@ final class AppModel {
 
     func qualityMessageText(for id: UUID) -> String? { qualityMessages[id]?.text }
 
+    // MARK: §90 map rules
+
+    /// The map rules of this Mac (`map-rules.json`; the file is the source of truth, so the CLI can edit it too).
+    private(set) var mapRules: [MapRule] = []
+
+    private var mapRuleStore: MapRuleStore { MapRuleStore(fileURL: deps.paths.mapRulesFile) }
+
+    /// Reads `map-rules.json` again (a CLI edit or a sync). Rules are small; the list only changes when the file does.
+    func reloadMapRules() {
+        let loaded = mapRuleStore.load()
+        if loaded != mapRules { mapRules = loaded }
+    }
+
+    private func saveMapRules() -> Bool {
+        do {
+            try mapRuleStore.save(mapRules)
+            scheduleSync()
+            return true
+        } catch {
+            saveErrorMessage = L10n.format(.saveFailed, error.localizedDescription)
+            logError(.sync, "mapRulesWrite: \(error.localizedDescription)")
+            return false
+        }
+    }
+
+    /// Rules of one scope, in the order they were added.
+    func mapRules(for scope: MapRule.Scope) -> [MapRule] { mapRules.filter { $0.scope == scope } }
+
+    /// Adds a rule (max 50, valid patterns and numbers). Nothing changes on an error.
+    @discardableResult
+    func addMapRule(_ rule: MapRule) -> Result<Void, MapRuleError> {
+        reloadMapRules()
+        if let problem = rule.problem { return .failure(.invalid(problem)) }
+        guard mapRules.count < MapRule.maxRules else { return .failure(.tooManyRules) }
+        mapRules.append(rule)
+        guard saveMapRules() else { mapRules.removeLast(); return .failure(.notFound) }
+        return .success(())
+    }
+
+    @discardableResult
+    func updateMapRule(_ rule: MapRule) -> Result<Void, MapRuleError> {
+        reloadMapRules()
+        if let problem = rule.problem { return .failure(.invalid(problem)) }
+        guard let index = mapRules.firstIndex(where: { $0.id == rule.id }) else { return .failure(.notFound) }
+        let before = mapRules[index]
+        mapRules[index] = rule
+        guard saveMapRules() else { mapRules[index] = before; return .failure(.notFound) }
+        return .success(())
+    }
+
+    func removeMapRule(id: UUID) {
+        reloadMapRules()
+        guard mapRules.contains(where: { $0.id == id }) else { return }
+        mapRules.removeAll { $0.id == id }
+        _ = saveMapRules()
+    }
+
+    /// §90.3 the rule needs a watched server.
+    func isWatched(_ serverID: UUID) -> Bool { servers.first { $0.id == serverID }?.watch ?? false }
+
+    /// A rule of this server does nothing while the server is not watched (the editor offers to turn watching on).
+    func mapRuleIsInactive(_ rule: MapRule) -> Bool {
+        if case .server(let id) = rule.scope { return !isWatched(id) }
+        return !hasWatchedServers
+    }
+
+    /// §90.3 the servers the rule would match right now ("Right now already on de_dust2 (12/20)").
+    func mapRuleAlreadyOn(_ rule: MapRule) -> [(label: String, observation: MapRuleObservation)] {
+        servers.compactMap { entry in
+            guard rule.applies(to: entry.id), rule.scope != .allWatched || entry.watch,
+                  let observation = MapRuleEvaluator.alreadyOn(rule, info: entry.banCheck?.info) else { return nil }
+            return (entry.label, observation)
+        }
+    }
+
+    /// §90.5 map names seen on the servers of the scope (`metrics.jsonl`, newest first) plus the current ones.
+    func mapSuggestions(for scope: MapRule.Scope, limit: Int = 24) async -> [String] {
+        let ids: Set<UUID>
+        switch scope {
+        case .server(let id): ids = [id]
+        case .allWatched: ids = Set(servers.filter(\.watch).map(\.id))
+        }
+        var names: [String] = []
+        var seen = Set<String>()
+        func add(_ name: String?) {
+            guard let name, !name.isEmpty, MapPattern.isValid(name), seen.insert(name.lowercased()).inserted else { return }
+            names.append(name)
+        }
+        for entry in servers where ids.contains(entry.id) { add(entry.banCheck?.info?.map) }
+        for sample in await loadMetrics().filter({ ids.contains($0.serverID) }).sorted(by: { $0.ts > $1.ts }) { add(sample.map) }
+        return Array(names.prefix(limit))
+    }
+
+    private func evaluateMapRules(for entry: ServerEntry, previous: WatchSnapshot?, check: BanCheck) -> MapRuleOutcome? {
+        let info = check.status == .unreachable ? nil : check.info
+        let observation = info?.map.flatMap { $0.isEmpty ? nil : $0 }
+            .map { MapRuleObservation(map: $0, players: info?.players, maxPlayers: info?.maxPlayers) }
+        return MapRuleEvaluator.evaluate(rules: mapRules, serverID: entry.id, watched: entry.watch, previous: previous,
+                                         observation: observation)
+    }
+
+    // MARK: §89 free-slot wait
+
+    /// What the start sheet is asked to open (a menu bar item, a `playeridentity://wait` link); the window clears it.
+    struct SlotWaitRequest: Equatable, Identifiable {
+        var serverID: UUID
+        var slots = 1
+        var id: UUID { serverID }
+    }
+
+    enum SlotWaitStart: Equatable {
+        case started(UUID)
+        case refused(SlotWaitRules.Refusal)
+        case unknownServer
+    }
+
+    /// The waits that run now (at most three; one per server).
+    private(set) var slotWaits: [SlotWait] = []
+    /// Per server: why the last wait ended, or a notification problem (shown in the details).
+    private(set) var slotWaitMessages: [UUID: String] = [:]
+    var requestedSlotWait: SlotWaitRequest?
+    /// Waits found in `waits.json` at the start: they were cut off (§89.5).
+    private(set) var interruptedWaitCount = 0
+    /// §89.3 "keep the app open": the menu bar icon shows for this session only.
+    private(set) var sessionMenuBar = false
+    /// §89.3 seconds between two A2S_INFO queries of a wait (5–30).
+    var slotWaitInterval: Int {
+        didSet {
+            let clamped = SlotWaitSettings(interval: slotWaitInterval).interval
+            if clamped != slotWaitInterval { slotWaitInterval = clamped; return }
+            deps.defaults.set(slotWaitInterval, forKey: "slotWaitInterval")
+        }
+    }
+    /// §89.4 "Waits follow quiet hours" (off by default: the user started the wait).
+    var waitsFollowQuietHours: Bool {
+        didSet { deps.defaults.set(waitsFollowQuietHours, forKey: "waitsFollowQuietHours") }
+    }
+    @ObservationIgnored private var slotWaitTasks: [UUID: Task<Void, Never>] = [:]
+    @ObservationIgnored private var slotWaitsPaused = false
+
+    private var slotWaitStore: SlotWaitStore { SlotWaitStore(fileURL: deps.paths.waitsFile) }
+
+    var hasActiveWaits: Bool { !slotWaits.isEmpty }
+    var menuBarVisible: Bool { menuBarEnabled || sessionMenuBar }
+
+    func slotWait(for serverID: UUID) -> SlotWait? { slotWaits.first { $0.serverID == serverID } }
+
+    /// §89.2 the server is full (`players ≥ maxPlayers` in its newest answer).
+    func isServerFull(_ id: UUID) -> Bool {
+        SlotWaitRules.isFull(servers.first { $0.id == id }?.banCheck?.info)
+    }
+
+    /// §89.2 "Notify when a slot opens" is offered while full, with no wait yet on the server.
+    func canOfferSlotWait(for id: UUID) -> Bool { isServerFull(id) && slotWait(for: id) == nil }
+
+    /// §89.2 whether the last ban decision of the server is banned / rangeBanned (the sheet asks "Wait anyway?").
+    func isBannedForWait(_ id: UUID) async -> Bool {
+        let history = await loadHistory()
+        let diagnosis = history.filter { $0.kind == .diagnose && $0.serverID == id }.max { $0.ts < $1.ts }
+            .flatMap { DiagnosisVerdict(rawValue: $0.new ?? "") }
+        let status = rowStatus(id)?.ban?.status ?? servers.first { $0.id == id }?.banCheck?.status
+        return ComparisonMath.exclusionState(banStatus: status, lastDiagnosis: diagnosis).banned
+    }
+
+    /// The default settings of a new wait (the query interval is the Settings value).
+    func defaultSlotWaitSettings(slots: Int = 1) -> SlotWaitSettings {
+        SlotWaitSettings(slots: slots, interval: slotWaitInterval)
+    }
+
+    func requestSlotWaitSheet(for id: UUID, slots: Int = 1) {
+        guard servers.contains(where: { $0.id == id }) else { return }
+        requestedSlotWait = SlotWaitRequest(serverID: id, slots: slots)
+    }
+
+    /// §89.2 starts a wait: one per server and three at most. The first query runs at once. The game is never started.
+    @discardableResult
+    func startSlotWait(for id: UUID, settings: SlotWaitSettings? = nil) -> SlotWaitStart {
+        guard let entry = servers.first(where: { $0.id == id }) else { return .unknownServer }
+        if let refusal = SlotWaitRules.refusal(existing: slotWaits, serverID: id) { return .refused(refusal) }
+        slotWaitMessages[id] = nil
+        let wait = SlotWait(serverID: id, label: entry.label.isEmpty ? entry.host : entry.label, host: entry.host, port: entry.port,
+                            settings: settings ?? defaultSlotWaitSettings(), startedAt: deps.now())
+        slotWaits.append(wait)
+        persistSlotWaits()
+        startSlotWaitLoop(wait.id)
+        return .started(wait.id)
+    }
+
+    private func startSlotWaitLoop(_ waitID: UUID) {
+        let sleeper = deps.sleeper
+        slotWaitTasks[waitID] = Task { [weak self] in
+            while !Task.isCancelled {
+                guard let self, self.slotWaits.contains(where: { $0.id == waitID }) else { return }
+                await self.stepSlotWait(waitID)
+                guard let interval = self.slotWaits.first(where: { $0.id == waitID })?.settings.interval else { return }
+                try? await sleeper.sleep(seconds: TimeInterval(interval))
+            }
+        }
+    }
+
+    /// One query round of a wait (also called right after waking and by tests): the deadline first, then A2S_INFO.
+    func stepSlotWait(_ waitID: UUID) async {
+        guard !slotWaitsPaused, let wait = slotWaits.first(where: { $0.id == waitID }) else { return }
+        if let reason = wait.expiry(at: deps.now()) {
+            endSlotWait(waitID, reason: reason)
+            return
+        }
+        let observation = await deps.slotWaitQuery.query(host: wait.host, port: wait.port)
+        guard !slotWaitsPaused, !Task.isCancelled || slotWaitTasks[waitID] == nil,
+              let index = slotWaits.firstIndex(where: { $0.id == waitID }) else { return }
+        let events = slotWaits[index].observe(observation, at: deps.now())
+        for event in events {
+            switch event {
+            case .opened: await notifySlotWait(waitID, refilled: false)
+            case .refilled: await notifySlotWait(waitID, refilled: true)
+            case .silent: break
+            case .ended(let reason): endSlotWait(waitID, reason: reason)
+            }
+        }
+    }
+
+    private func notifySlotWait(_ waitID: UUID, refilled: Bool) async {
+        guard let wait = slotWaits.first(where: { $0.id == waitID }) else { return }
+        let content = SlotWaitText.notification(for: wait, refilled: refilled)
+        let quiet = waitsFollowQuietHours ? notificationPolicy.quiet : nil
+        let delivery = await notificationDispatcher.deliver(content, enabled: notificationsEnabled, quiet: quiet)
+        guard let index = slotWaits.firstIndex(where: { $0.id == waitID }) else { return }
+        switch delivery {
+        case .posted:
+            slotWaitMessages[wait.serverID] = nil
+        case .suppressedByQuietHours:
+            // Not told: the slot still counts as a new opening, so it is told after the quiet hours if it is still free.
+            if !refilled { slotWaits[index].armed = true; slotWaits[index].notifiedAt = nil }
+        case .notificationsOff, .denied, .failed:
+            slotWaitMessages[wait.serverID] = L10n.text(.waitNotifOff)
+        }
+        await updateNotificationPermission(from: notificationDispatcher)
+    }
+
+    /// Ends a wait: the history gets `waitEnded`, `waits.json` is rewritten and the user sees why.
+    func endSlotWait(_ waitID: UUID, reason: SlotWaitEndReason) {
+        guard let index = slotWaits.firstIndex(where: { $0.id == waitID }) else { return }
+        let wait = slotWaits.remove(at: index)
+        slotWaitTasks[waitID]?.cancel()
+        slotWaitTasks[waitID] = nil
+        persistSlotWaits()
+        if reason != .joined, reason != .ended, reason != .quit {
+            slotWaitMessages[wait.serverID] = L10n.format(.waitEndedNotice, wait.label, reason.text)
+        }
+        let entry = HistoryEntry(ts: deps.now(), kind: .waitEnded, serverID: wait.serverID, host: "\(wait.host):\(wait.port)",
+                                 new: reason.rawValue, note: "need \(wait.settings.slots), \(wait.settings.timeout.cliName)")
+        recordHistory { recorder in
+            await recorder.record(entry)
+            return []
+        }
+    }
+
+    func cancelSlotWait(for serverID: UUID) {
+        if let wait = slotWait(for: serverID) { endSlotWait(wait.id, reason: .ended) }
+    }
+
+    /// §89.3 the app quits: every wait ends (and `waits.json` is empty, so the next start does not report a crash).
+    func endAllSlotWaitsForQuit() {
+        for wait in slotWaits { endSlotWait(wait.id, reason: .quit) }
+    }
+
+    private func persistSlotWaits() {
+        do {
+            try slotWaitStore.save(slotWaits)
+        } catch {
+            logError(.slotWait, "waitsWrite: \(error.localizedDescription)")
+        }
+    }
+
+    /// Answers of the slot notification: Join (the user pressed it: the normal join flow, with its confirmations),
+    /// Keep Waiting, End.
+    @discardableResult
+    func answerSlotWait(_ waitID: UUID, _ answer: NotificationActions.SlotWaitAnswer) -> Bool {
+        guard let index = slotWaits.firstIndex(where: { $0.id == waitID }) else { return false }
+        let serverID = slotWaits[index].serverID
+        switch answer {
+        case .keepWaiting:
+            slotWaits[index].keepWaiting()
+        case .end:
+            endSlotWait(waitID, reason: .ended)
+        case .join:
+            endSlotWait(waitID, reason: .joined)
+            joinGame(serverID)
+        }
+        return true
+    }
+
+    /// §89.3 after waking: a wait whose time ran out ends ("Time is up"), the others go on with a fresh query.
+    func resumeSlotWaitsAfterSleep() {
+        guard slotWaitsPaused else { return }
+        slotWaitsPaused = false
+        let now = deps.now()
+        for index in slotWaits.indices { slotWaits[index].resumeAfterSleep(at: now) }
+        for wait in slotWaits {
+            if let reason = wait.expiry(at: now) {
+                endSlotWait(wait.id, reason: reason)
+            } else {
+                Task { await stepSlotWait(wait.id) }
+            }
+        }
+    }
+
+    /// §89.5 waits found in `waits.json` at the start were cut off: they end and the user is told once.
+    private func recoverInterruptedWaits() {
+        let cut = slotWaitStore.load()
+        guard !cut.isEmpty else { return }
+        interruptedWaitCount = cut.count
+        try? slotWaitStore.save([])
+        for wait in cut {
+            let entry = HistoryEntry(ts: deps.now(), kind: .waitEnded, serverID: wait.serverID, host: "\(wait.host):\(wait.port)",
+                                     new: SlotWaitEndReason.interrupted.rawValue, note: "started \(ISO8601DateFormatter().string(from: wait.startedAt))")
+            recordHistory { recorder in
+                await recorder.record(entry)
+                return []
+            }
+        }
+    }
+
+    func dismissInterruptedWaitNotice() { interruptedWaitCount = 0 }
+
+    func dismissSlotWaitMessage(_ serverID: UUID) { slotWaitMessages[serverID] = nil }
+
+    /// §89.3 "keep the app open": the menu bar icon shows for this session.
+    func keepRunningForWaits() { sessionMenuBar = true }
+
+    /// §89.5 the menu bar submenu "Waits (N)".
+    var slotWaitMenuLines: [MenuBarWaitLine] {
+        slotWaits.map { MenuBarWaitLine(id: $0.id, text: SlotWaitText.line($0, now: deps.now())) }
+    }
+
+    func slotWaitMenuOffer(for id: UUID) -> MenuBarWaitOffer {
+        if slotWait(for: id) != nil { return .waiting }
+        return isServerFull(id) && slotWaits.count < SlotWait.maxConcurrent ? .available : .hidden
+    }
+
+    /// "Wait for a Free Slot" (App Intent): the defaults; refused instead of asking (a ban, a second or a fourth wait, a
+    /// server that is not full).
+    func startSlotWaitForIntent(_ id: UUID) async -> Result<UUID, IntentFailure> {
+        guard servers.contains(where: { $0.id == id }) else { return .failure(.serverNotFound(id.uuidString)) }
+        guard isServerFull(id), !(await isBannedForWait(id)) else { return .failure(.waitRefused) }
+        switch startSlotWait(for: id) {
+        case .started(let waitID): return .success(waitID)
+        case .refused, .unknownServer: return .failure(.waitRefused)
+        }
+    }
+
+    /// `playeridentity://wait?host=…&port=…&slots=2` (§89.6): finds the server in the list and asks for the sheet; it
+    /// never starts a wait by itself.
+    @discardableResult
+    func handleWaitLink(_ url: URL) -> String? {
+        switch ServerLink.parseWait(url) {
+        case .failure(let failure):
+            return failure.text
+        case .success(let link):
+            guard let entry = servers.first(where: { $0.port == link.port && $0.host.lowercased() == link.host.lowercased() }) else {
+                return L10n.text(.waitLinkNotFound)
+            }
+            requestedSlotWait = SlotWaitRequest(serverID: entry.id, slots: link.slots)
+            return nil
+        }
+    }
+
     // MARK: §82 automatic refresh
 
     /// The timer exists only while the app runs and the menu bar mode or "Auto refresh" asks for it. Off → no timer and
@@ -2495,6 +2899,7 @@ final class AppModel {
     /// §82.4 after waking from sleep: if a round is due there is exactly one (a refresh in progress or a recent wake
     /// never starts another).
     func systemDidWake() {
+        resumeSlotWaitsAfterSleep()
         guard let wait = autoRefreshWait(), wait <= 0, !isRefreshing else { return }
         if let last = lastWakeRefresh, deps.now().timeIntervalSince(last) < 30 { return }
         lastWakeRefresh = deps.now()
@@ -2687,6 +3092,11 @@ final class AppModel {
         if servers.first(where: { $0.id == id })?.banRecord != nil { removeBanRecordToken(for: id) }
         if hasRconPassword(for: id) { _ = setRconPassword(nil, for: id) }
         rconConsoles[id] = nil
+        if let wait = slotWait(for: id) { endSlotWait(wait.id, reason: .serverRemoved) }
+        if mapRules.contains(where: { $0.scope == .server(id) }) {
+            mapRules.removeAll { $0.scope == .server(id) }
+            _ = saveMapRules()
+        }
         servers.removeAll { $0.id == id }
         forgetBanExpiry(for: id)
         markEdited()
@@ -3680,6 +4090,15 @@ final class AppModel {
         case .openServer(let id):
             guard servers.contains(where: { $0.id == id }) else { return false }
             requestedServerDetail = id
+            return true
+        case .slotWait(let answer, let waitID, _):
+            return answerSlotWait(waitID, answer)
+        case .mapRule(let answer, let serverID):
+            guard servers.contains(where: { $0.id == serverID }) else { return false }
+            switch answer {
+            case .join: joinGame(serverID)                                  // the user pressed Join: the normal flow
+            case .notifyWhenFree: requestSlotWaitSheet(for: serverID)       // only the start sheet opens (§89)
+            }
             return true
         case .none:
             return false
@@ -5309,8 +5728,9 @@ final class AppModel {
             failSync(.localRecordUnreadable)
             return
         }
+        reloadMapRules()
         let base = SyncLocalData.make(profiles: profileList.profiles, servers: saved?.servers ?? servers,
-                                      settings: currentSyncSettings())
+                                      settings: currentSyncSettings(), mapRules: mapRules)
         let ledgerStore = SyncLedgerStore(fileURL: deps.paths.syncStateFile)
         let ledger = ledgerStore.load()
         let engine = FolderSyncEngine(access: deps.syncFolderAccess)
@@ -5349,7 +5769,7 @@ final class AppModel {
     /// What the local data is now (the saved record when there is one).
     private func currentSyncLocalData() -> SyncLocalData {
         SyncLocalData.make(profiles: profileList.profiles, servers: snapshotState.snapshot?.servers ?? servers,
-                           settings: currentSyncSettings())
+                           settings: currentSyncSettings(), mapRules: mapRules)
     }
 
     /// Applies merged values everywhere they were not changed since `base` (an edit made during the sync wins and
@@ -5386,6 +5806,18 @@ final class AppModel {
             }
         }
         for entry in servers { resolveIfNeeded(entry.host) }
+        // §90.6 the rules merge per rule id (the newest change wins); a rule edited meanwhile stays.
+        if let rules = FolderSyncApply.mapRules(current: mapRules, base: base, merged: merged) {
+            let before = mapRules
+            mapRules = rules
+            do {
+                try mapRuleStore.save(rules)
+            } catch {
+                mapRules = before
+                logError(.sync, "mapRulesWrite: \(error.localizedDescription)")
+                return false
+            }
+        }
         if let settings = merged.settings, settings != currentSyncSettings(), base.settings == currentSyncSettings() {
             applySyncedSettings(settings)
         }

@@ -57,6 +57,8 @@ enum HistoryText {
         case .diagnose: return L10n.text(.historyKindDiagnose)
         case .qualityTest: return L10n.text(.historyKindQualityTest)
         case .routeTest: return L10n.text(.historyKindRouteTest)
+        case .waitEnded: return L10n.text(.historyKindWaitEnded)
+        case .mapRuleMatched: return L10n.text(.historyKindMapRuleMatched)
         }
     }
 
@@ -74,6 +76,10 @@ enum HistoryText {
             return AppealStatus(rawValue: raw)?.label ?? raw
         case .qualityTest:
             return QualityVerdict(rawValue: raw)?.title ?? raw
+        case .waitEnded:
+            return SlotWaitEndReason(rawValue: raw)?.text ?? raw
+        case .mapRuleMatched:
+            return raw
         case .routeTest:
             return RouteVerdict(rawValue: raw).map { $0 == .ok ? L10n.text(.routeHintOk) : raw } ?? raw
         default:

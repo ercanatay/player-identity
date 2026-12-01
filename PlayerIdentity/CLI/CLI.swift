@@ -72,6 +72,9 @@ struct CLIContext: Sendable {
     var qualityInterfaces = InterfaceReporter()
     /// §87.6 `route`: the traceroute process and the ASN lookup (tests pass fakes; no process, no DNS).
     var routeRunner = RouteTestRunner()
+    /// §89.6 `wait`: the A2S_INFO query and the pause between two queries (tests pass fakes; no network, no waiting).
+    var slotWaitQuery: (any SlotWaitQuerying)?
+    var waitSleep: @Sendable (TimeInterval) async -> Void = { try? await Task.sleep(nanoseconds: UInt64(Swift.max(0, $0) * 1_000_000_000)) }
 
     /// `profile.json` read by `status` (and for the identity/name defaults); `PLAYERIDENTITYCTL_SNAPSHOT` overrides it.
     var snapshotURL: URL {
@@ -84,6 +87,11 @@ struct CLIContext: Sendable {
     /// `metrics.jsonl` next to the record (follows `PLAYERIDENTITYCTL_SNAPSHOT`).
     var metricsURL: URL {
         snapshotURL.deletingLastPathComponent().appendingPathComponent("metrics.jsonl", isDirectory: false)
+    }
+
+    /// `map-rules.json` next to the record (follows `PLAYERIDENTITYCTL_SNAPSHOT`).
+    var mapRulesURL: URL {
+        snapshotURL.deletingLastPathComponent().appendingPathComponent("map-rules.json", isDirectory: false)
     }
 
     static func live(bundle: Bundle = .main,
@@ -127,6 +135,12 @@ enum CLICommand: Sendable, Equatable {
     case serversRefresh(watchedOnly: Bool, json: Bool)
     /// §86.8 `quality <host[:port]> [--duration 15|30|60] [--no-icmp] [--json]` (CLIQuality.swift).
     case quality(host: String, port: Int, duration: Int, includeICMP: Bool, json: Bool)
+    /// §90.6 `maprules list | add (--server <host[:port]> | --all-watched) --maps a,b [--min-players N] [--min-free-slots N] |
+    /// remove <id>` (CLIMapRules.swift).
+    case mapRules(MapRulesCommand, json: Bool)
+    /// §89.6 `wait <host[:port]> [--slots 1..4] [--timeout 15m|30m|1h|2h] [--interval 5..30] [--count-bots] [--json]`
+    /// (CLIWait.swift): blocks until a slot is free (exit 0), the time is up (3) or the server is silent (4).
+    case wait(host: String, port: Int, settings: SlotWaitSettings, json: Bool)
     /// §87.6 `route <host[:port]> [--rounds 1..5] [--asn] [--json]` (CLIRoute.swift).
     case route(host: String, rounds: Int, asn: Bool, json: Bool)
     /// §82.7 `servers auto-refresh [on|off] [--minutes N]`: reads or writes the setting in the saved record.
@@ -188,11 +202,12 @@ enum CLIParser {
             }
             switch name {
             case "--json", "--version", "--help", "-h", "--no-metrics", "--check", "--install", "--yes", "--watch",
-                 "--fail-on-ban", "--unmasked", "--macos-identity", "--no-country", "--all", "--refresh", "--watched",  "--no-icmp", "--asn":
+                 "--fail-on-ban", "--unmasked", "--macos-identity", "--no-country", "--all", "--refresh", "--watched",  "--no-icmp", "--asn", "--count-bots", "--all-watched":
                 guard inlineValue == nil else { return .failure(CLIUsageError(message: "\(name) takes no value")) }
                 flags.insert(name == "-h" ? "--help" : name)
             case "--raw-id", "--cid", "--timeout", "--app", "--out", "--label", "--group", "--days", "--confirm", "--server",
-                 "--identity", "--minutes", "--duration", "--rounds":
+                 "--identity", "--minutes", "--duration", "--rounds", "--slots", "--interval", "--maps", "--min-players",
+                 "--min-free-slots":
                 guard options[name] == nil else { return .failure(CLIUsageError(message: "\(name) given twice")) }
                 if let inlineValue {
                     options[name] = inlineValue
@@ -222,6 +237,12 @@ enum CLIParser {
         if flags.contains("--yes"), !["update", "restore", "servers", "engine", "join"].contains(command) {
             return .failure(CLIUsageError(message: "--yes is only valid for update, restore, servers remove, "
                                           + "engine install-compatible and join"))
+        }
+        if flags.contains("--all-watched"), command != "maprules" {
+            return .failure(CLIUsageError(message: "--all-watched is only valid for maprules add"))
+        }
+        if flags.contains("--count-bots"), command != "wait" {
+            return .failure(CLIUsageError(message: "--count-bots is only valid for wait"))
         }
         if flags.contains("--asn"), command != "route" {
             return .failure(CLIUsageError(message: "--asn is only valid for route"))
@@ -352,6 +373,36 @@ enum CLIParser {
                 rounds = value
             }
             return .success(.route(host: target.host, rounds: rounds, asn: flags.contains("--asn"), json: json))
+
+        case "maprules":
+            return parseMapRules(Array(rest), options: options, flags: flags, json: json)
+
+        case "wait":
+            if let error = allow(["--slots", "--timeout", "--interval"]) { return .failure(error) }
+            guard rest.count == 1, let target = CLIHostPort.parse(rest[0]) else {
+                return .failure(CLIUsageError(message: "wait needs exactly one <host[:port]>"))
+            }
+            var settings = SlotWaitSettings()
+            if let text = options["--slots"] {
+                guard let value = Int(text), SlotWaitSettings.slotRange.contains(value) else {
+                    return .failure(CLIUsageError(message: "--slots must be 1 to 4"))
+                }
+                settings.slots = value
+            }
+            if let text = options["--timeout"] {
+                guard let value = SlotWaitTimeout(cliName: text) else {
+                    return .failure(CLIUsageError(message: "--timeout must be 15m, 30m, 1h or 2h"))
+                }
+                settings.timeout = value
+            }
+            if let text = options["--interval"] {
+                guard let value = Int(text), SlotWaitSettings.intervalRange.contains(value) else {
+                    return .failure(CLIUsageError(message: "--interval must be 5 to 30"))
+                }
+                settings.interval = value
+            }
+            settings.countBots = flags.contains("--count-bots")
+            return .success(.wait(host: target.host, port: target.port, settings: settings, json: json))
 
         case "quality":
             if let error = allow(["--duration"]) { return .failure(error) }
@@ -670,6 +721,16 @@ enum CLIRunner {
                                                              local network (gateway ICMP), the path (server ICMP)
                                                              and the server (A2S_INFO), 2 probes per second per
                                                              layer; exit 0 good, 10 fair, 11 poor, 3 not measurable
+      maprules list [--json]
+      maprules add (--server <host[:port]> | --all-watched) --maps <a,b,de_*> [--min-players 0..64] [--min-free-slots 0..4] [--json]
+      maprules remove <id> [--json]
+                                                             map rules (map-rules.json): which maps notify you, per
+                                                             watched server or for all watched servers; the running
+                                                             app picks the file up at its next check
+      wait <host[:port]> [--slots 1..4] [--timeout 15m|30m|1h|2h] [--interval 5..30] [--count-bots] [--json]
+                                                             waits for a free slot on a full server (A2S_INFO every
+                                                             10 s); exit 0 a slot is free, 3 time is up, 4 the server
+                                                             does not answer. It never starts the game.
       route <host[:port]> [--rounds 1..5] [--asn] [--json]
                                                              route test: where along the way delay or loss starts
                                                              (traceroute -n, 3 rounds, 120 s at most); --asn asks
@@ -783,6 +844,10 @@ enum CLIRunner {
         case .serversAdd(let entry, let label, let group, let watch, let json, let noCountry):
             return await serversAdd(entry: entry, label: label, group: group, watch: watch, json: json,
                                     noCountry: noCountry, context: context)
+        case .mapRules(let command, let json):
+            return mapRules(command, json: json, context: context)
+        case .wait(let host, let port, let settings, let json):
+            return await wait(host: host, port: port, settings: settings, json: json, context: context)
         case .route(let host, let rounds, let asn, let json):
             return await route(host: host, rounds: rounds, asn: asn, json: json, context: context)
         case .quality(let host, let port, let duration, let includeICMP, let json):

@@ -77,11 +77,49 @@ struct SyncFile: Codable, Sendable, Equatable {
     var watched: [SyncRecord<SyncWatched>] = []
     var settings: SyncRecord<SyncSettings>?
     var notes: [SyncRecord<SyncNote>] = []
+    /// §90.6 the map rules (record id = rule id; the newest change of a rule wins). Absent in older files.
+    var mapRules: [SyncRecord<MapRule>] = []
+
+    private enum CodingKeys: String, CodingKey {
+        case schemaVersion, deviceID, updatedAt, profiles, servers, watched, settings, notes, mapRules
+    }
+
+    init(schemaVersion: Int = SyncFile.currentSchemaVersion, deviceID: String, updatedAt: Date) {
+        self.schemaVersion = schemaVersion
+        self.deviceID = deviceID
+        self.updatedAt = updatedAt
+    }
+
+    init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        schemaVersion = try c.decode(Int.self, forKey: .schemaVersion)
+        deviceID = try c.decode(String.self, forKey: .deviceID)
+        updatedAt = try c.decode(Date.self, forKey: .updatedAt)
+        profiles = try c.decodeIfPresent([SyncRecord<SyncProfile>].self, forKey: .profiles) ?? []
+        servers = try c.decodeIfPresent([SyncRecord<SyncServer>].self, forKey: .servers) ?? []
+        watched = try c.decodeIfPresent([SyncRecord<SyncWatched>].self, forKey: .watched) ?? []
+        settings = try c.decodeIfPresent(SyncRecord<SyncSettings>.self, forKey: .settings)
+        notes = try c.decodeIfPresent([SyncRecord<SyncNote>].self, forKey: .notes) ?? []
+        mapRules = try c.decodeIfPresent([SyncRecord<MapRule>].self, forKey: .mapRules) ?? []
+    }
+
+    func encode(to encoder: any Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(schemaVersion, forKey: .schemaVersion)
+        try c.encode(deviceID, forKey: .deviceID)
+        try c.encode(updatedAt, forKey: .updatedAt)
+        try c.encode(profiles, forKey: .profiles)
+        try c.encode(servers, forKey: .servers)
+        try c.encode(watched, forKey: .watched)
+        try c.encodeIfPresent(settings, forKey: .settings)
+        try c.encode(notes, forKey: .notes)
+        if !mapRules.isEmpty { try c.encode(mapRules, forKey: .mapRules) }       // files without rules stay as they were
+    }
 
     /// The records only (no header): two files with the same records need no write.
     func sameRecords(as other: SyncFile) -> Bool {
         profiles == other.profiles && servers == other.servers && watched == other.watched
-            && settings == other.settings && notes == other.notes
+            && settings == other.settings && notes == other.notes && mapRules == other.mapRules
     }
 
     /// Live (not deleted) records as plain values.
@@ -90,7 +128,7 @@ struct SyncFile: Codable, Sendable, Equatable {
             Dictionary(records.compactMap { record in record.value.map { (record.id, $0) } }) { first, _ in first }
         }
         return SyncLocalData(profiles: values(profiles), servers: values(servers), watched: values(watched),
-                             notes: values(notes), settings: settings?.value)
+                             notes: values(notes), settings: settings?.value, mapRules: values(mapRules))
     }
 }
 
@@ -101,11 +139,13 @@ struct SyncLocalData: Sendable, Equatable {
     var watched: [UUID: SyncWatched] = [:]
     var notes: [UUID: SyncNote] = [:]
     var settings: SyncSettings?
+    var mapRules: [UUID: MapRule] = [:]
 
     /// Projects the model; every value goes through the file encoding once, so a value read back from the file is
     /// equal to the local one (dates keep millisecond precision).
-    static func make(profiles: [Profile], servers: [ServerEntry], settings: SyncSettings?) -> SyncLocalData {
+    static func make(profiles: [Profile], servers: [ServerEntry], settings: SyncSettings?, mapRules: [MapRule] = []) -> SyncLocalData {
         var data = SyncLocalData()
+        for rule in mapRules where rule.isValid { data.mapRules[rule.id] = rule }
         for profile in profiles {
             data.profiles[profile.id] = SyncCoding.normalized(
                 SyncProfile(name: profile.name, dataRoot: profile.dataRoot, gamedir: profile.gamedir,
@@ -271,6 +311,7 @@ enum FolderSyncMerge {
         file.servers = stamp(local.servers, ledger?.servers ?? [], now: now, allowDeletions: allowDeletions)
         file.watched = stamp(local.watched, ledger?.watched ?? [], now: now, allowDeletions: allowDeletions)
         file.notes = stamp(local.notes, ledger?.notes ?? [], now: now, allowDeletions: allowDeletions)
+        file.mapRules = stamp(local.mapRules, ledger?.mapRules ?? [], now: now, allowDeletions: allowDeletions)
         let settings = local.settings.map { [SyncFile.settingsID: $0] } ?? [:]
         file.settings = stamp(settings, ledger?.settings.map { [$0] } ?? [], now: now, allowDeletions: false).first
         return file
@@ -339,13 +380,16 @@ enum FolderSyncMerge {
         let servers = merge(local: local.servers, remote: remote.servers)
         let watched = merge(local: local.watched, remote: remote.watched)
         let notes = merge(local: local.notes, remote: remote.notes)
+        let mapRules = merge(local: local.mapRules, remote: remote.mapRules)
         let settings = merge(local: local.settings.map { [$0] } ?? [], remote: remote.settings.map { [$0] } ?? [])
         file.profiles = profiles.records
         file.servers = servers.records
         file.watched = watched.records
         file.notes = notes.records
+        file.mapRules = mapRules.records
         file.settings = settings.records.first { $0.id == SyncFile.settingsID }
-        return (file, profiles.conflicts + servers.conflicts + watched.conflicts + notes.conflicts + settings.conflicts)
+        return (file, profiles.conflicts + servers.conflicts + watched.conflicts + notes.conflicts + mapRules.conflicts
+                + settings.conflicts)
     }
 
     /// The ledger kept after a sync: tombstones, and the live records the local data really took over (a record that
@@ -360,6 +404,7 @@ enum FolderSyncMerge {
         file.servers = keep(merged.servers, applied.servers)
         file.watched = keep(merged.watched, applied.watched)
         file.notes = keep(merged.notes, applied.notes)
+        file.mapRules = keep(merged.mapRules, applied.mapRules)
         file.settings = merged.settings.flatMap { $0.value == applied.settings ? $0 : nil }
         return file
     }
@@ -395,6 +440,27 @@ enum FolderSyncApply {
             .sorted { ($0.1.server.order, $0.0.uuidString) < ($1.1.server.order, $1.0.uuidString) }
         result.append(contentsOf: added.map { $0.1.newEntry(id: $0.0) })
         return result
+    }
+
+    /// §90.6 the merged map rules: a rule unchanged since `base` takes the merged value or is removed when merged deleted
+    /// it; a rule edited since `base` or only local stays; new merged rules are appended (invalid ones and anything over
+    /// the 50-rule limit are left out). `nil` when nothing changes.
+    static func mapRules(current: [MapRule], base: SyncLocalData, merged: SyncLocalData) -> [MapRule]? {
+        var result: [MapRule] = []
+        for rule in current {
+            guard let original = base.mapRules[rule.id], original == rule else {
+                result.append(rule)
+                continue
+            }
+            guard let incoming = merged.mapRules[rule.id] else { continue }             // deleted elsewhere
+            result.append(incoming.isValid ? incoming : rule)
+        }
+        let known = Set(current.map(\.id)).union(base.mapRules.keys)
+        for (id, rule) in merged.mapRules.sorted(by: { $0.key.uuidString < $1.key.uuidString })
+        where !known.contains(id) && rule.isValid && result.count < MapRule.maxRules {
+            result.append(rule)
+        }
+        return result == current ? nil : result
     }
 
     /// The merged profiles in the local order (new ones appended by creation date). A new profile with the same data

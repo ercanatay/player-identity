@@ -136,6 +136,17 @@ struct AppPaths: Sendable, Equatable {
         snapshotFile.deletingLastPathComponent().appendingPathComponent("quality.jsonl", isDirectory: false)
     }
 
+    /// §90.6: `~/Library/Application Support/tr.ercanatay.playeridentity/map-rules.json` (the map rules of this Mac).
+    var mapRulesFile: URL {
+        snapshotFile.deletingLastPathComponent().appendingPathComponent("map-rules.json", isDirectory: false)
+    }
+
+    /// §89.5: `~/Library/Application Support/tr.ercanatay.playeridentity/waits.json`. Not used to restore waits: it only
+    /// tells the next start that waits were cut off.
+    var waitsFile: URL {
+        snapshotFile.deletingLastPathComponent().appendingPathComponent("waits.json", isDirectory: false)
+    }
+
     /// §87.6: `~/Library/Application Support/tr.ercanatay.playeridentity/routes.jsonl` (route test results).
     var routesFile: URL {
         snapshotFile.deletingLastPathComponent().appendingPathComponent("routes.jsonl", isDirectory: false)

@@ -19,6 +19,8 @@ struct ContentView: View {
         case details(UUID)
         /// §33 share card preview.
         case shareCard(UUID)
+        /// §89.2 start sheet of a free-slot wait (slots from a link).
+        case slotWait(UUID, Int)
 
         var id: String {
             switch self {
@@ -27,6 +29,7 @@ struct ContentView: View {
             case .edit(let id): return "edit-" + id.uuidString
             case .details(let id): return "details-" + id.uuidString
             case .shareCard(let id): return "share-" + id.uuidString
+            case .slotWait(let id, _): return "wait-" + id.uuidString
             }
         }
     }
@@ -138,6 +141,12 @@ struct ContentView: View {
             model.requestedServerDetail = nil
             sheet = .details(id)
         }
+        // §89.2 a menu bar item or a `playeridentity://wait` link asks for the start sheet (it never starts a wait).
+        .onChange(of: model.requestedSlotWait, initial: true) { _, request in
+            guard let request else { return }
+            model.requestedSlotWait = nil
+            sheet = .slotWait(request.serverID, request.slots)
+        }
         .alert(L10n.text(.serverLinkTitle), isPresented: Binding(
             get: { model.serverLinkOutcome != nil },
             set: { if !$0 { model.serverLinkOutcome = nil } }
@@ -182,6 +191,7 @@ struct ContentView: View {
             editServer: { sheet = .edit($0) },
             details: { sheet = .details($0) },
             shareCard: { sheet = .shareCard($0) },
+            startWait: { sheet = .slotWait($0, 1) },
             openBanMatrix: { openWindow(id: "banMatrix") },
             openServerBrowser: { openWindow(id: ServerBrowserWindow.id) })
     }
@@ -217,6 +227,8 @@ struct ContentView: View {
             ServerDetailSheet(model: model, serverID: id, onClose: { sheet = nil })
         case .shareCard(let id):
             ShareCardSheet(model: model, serverID: id, onClose: { sheet = nil })
+        case .slotWait(let id, let slots):
+            SlotWaitSheet(model: model, serverID: id, slots: slots, onClose: { sheet = nil })
         }
     }
 }
@@ -228,6 +240,8 @@ struct MainWindowPresenter {
     var editServer: (UUID) -> Void = { _ in }
     var details: (UUID) -> Void = { _ in }
     var shareCard: (UUID) -> Void = { _ in }
+    /// §89.2 "Notify when a slot opens".
+    var startWait: (UUID) -> Void = { _ in }
     var openBanMatrix: () -> Void = {}
     /// §70 "Find Servers" window.
     var openServerBrowser: () -> Void = {}

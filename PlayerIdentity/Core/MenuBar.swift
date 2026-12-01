@@ -75,6 +75,8 @@ struct MenuBarServerChoice: Sendable, Equatable, Identifiable {
     var diagnosis: MenuBarDiagnosisState? = nil
     /// §86.6 `Quality test: Good · 0% loss · 4 ms jitter` (one disabled line); `nil` = no line.
     var qualityLine: String? = nil
+    /// §89.5 "Notify when a slot opens": offered while the server is full; a running wait is shown instead.
+    var waitOffer = MenuBarWaitOffer.hidden
 
     /// Submenu title: the label, plus `teşhis sürüyor…` while a diagnosis runs.
     var title: String {
@@ -91,6 +93,7 @@ struct MenuBarServerChoice: Sendable, Equatable, Identifiable {
         ]
         if let diagnosis { items.append(.diagnosisLine(MenuBarDiagnosisText.line(diagnosis))) }
         if let qualityLine { items.append(.qualityLine(qualityLine)) }
+        if waitOffer != .hidden { items.append(.waitStart(offer: waitOffer)) }
         return items
     }
 }
@@ -104,6 +107,18 @@ enum MenuBarServerItem: Sendable, Equatable {
     case diagnosisLine(String)
     /// §86.6 the quality test summary; always disabled (no action).
     case qualityLine(String)
+    /// §89.5 "Notify when a slot opens" (enabled only when `available`).
+    case waitStart(offer: MenuBarWaitOffer)
+}
+
+enum MenuBarWaitOffer: Sendable, Equatable {
+    case hidden, available, waiting
+}
+
+/// §89.5 one line of the "Waits (N)" submenu.
+struct MenuBarWaitLine: Sendable, Equatable, Identifiable {
+    let id: UUID
+    let text: String
 }
 
 /// Items of the top of the menu bar menu (the Refresh/Settings/Show/Quit block follows them).
@@ -116,6 +131,8 @@ enum MenuBarQuickItem: Sendable, Equatable {
     case copied
     case copyFailed
     case servers([MenuBarServerChoice])
+    /// §89.5 "Waits (N)" with a line and an End button per wait.
+    case waits([MenuBarWaitLine])
 }
 
 enum MenuBarQuickMenu {
@@ -130,7 +147,7 @@ enum MenuBarQuickMenu {
     }
 
     /// Nothing while the menu bar mode is off (the status item is not inserted then).
-    static func items(enabled: Bool, statusTitle: String, lastChecked: Date?, servers: [MenuBarServerChoice],
+    static func items(enabled: Bool, waits: [MenuBarWaitLine] = [], statusTitle: String, lastChecked: Date?, servers: [MenuBarServerChoice],
                       selected: UUID?, rawID: String?, feedback: MenuBarCopyFeedback?, now: Date) -> [MenuBarQuickItem] {
         guard enabled else { return [] }
         let target = cidServer(selected: selected, servers: servers.map(\.id)).flatMap { id in servers.first { $0.id == id } }
@@ -142,6 +159,7 @@ enum MenuBarQuickMenu {
         if let feedback, feedback.isVisible(now: now) {
             if case .copied = feedback { items.append(.copied) } else { items.append(.copyFailed) }
         }
+        if !waits.isEmpty { items.append(.waits(waits)) }
         if !servers.isEmpty { items.append(.servers(servers)) }
         return items
     }
