@@ -58,6 +58,7 @@ The app is read-only by default. Files it writes:
 | `autoexec.cfg` (game folder) | Only from the config file manager, after a difference preview and your confirmation; no other game file is ever written. |
 | `.../cfg-snapshots/`, `.../cfg-sets.json` | Config backups (device specific) and config sets (synced between your Macs) |
 | `.../owner-metrics.jsonl`, `.../owner-incidents.jsonl`, `.../owner-gaps.jsonl` | (2.34) Owner mode: 5-minute summaries, outages and "no measurement" stretches of the servers you marked "My server" (90 days; in the full backup, not in the sync folder). No player address, CID or identity. |
+| `<sync folder>/status-snapshot.json` | (2.35) Only when a sync folder is chosen: the servers with their last decision and CID, active waits, last owner outages, last quality result, for the iPhone companion. No raw identity, no address of yours, no notes, no paths. Written atomically, at most every 30 s |
 | `status.html`, `status.json` | Only when you export a status page: one self-contained file, no external requests, no player address, CID or identity; you host it yourself |
 | Diagnostics ZIP | Only when you ask for it; IPs and the home path are redacted |
 

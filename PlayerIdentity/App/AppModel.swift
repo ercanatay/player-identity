@@ -891,6 +891,7 @@ final class AppModel {
         if includeNetwork { recordRefreshHistory() }
         checkAppealReminders()
         writeWidgetSnapshot()
+        writeStatusSnapshotIfDue()
         checkBanExpiryNotifications()
     }
 
@@ -2722,6 +2723,7 @@ final class AppModel {
             let result = await ownerMonitor.tick()
             recordMetrics(result.samples, fromOwner: true)
             for alert in result.alerts { await deliverOwnerAlert(alert) }
+            if !result.alerts.isEmpty { writeStatusSnapshotIfDue() }
         }
         await task.value
     }
@@ -2735,6 +2737,7 @@ final class AppModel {
             for sample in relevant {
                 for alert in await ownerMonitor.observeExternal(serverID: sample.serverID, probe: OwnerProbe(sample: sample)) {
                     await deliverOwnerAlert(alert)
+                    writeStatusSnapshotIfDue()
                 }
             }
         }
@@ -3357,6 +3360,7 @@ final class AppModel {
         } catch {
             logError(.slotWait, "waitsWrite: \(error.localizedDescription)")
         }
+        writeStatusSnapshotIfDue()
     }
 
     /// Answers of the slot notification: Join (the user pressed it: the normal join flow, with its confirmations),
@@ -4116,6 +4120,7 @@ final class AppModel {
             noteProtocol(check, for: servers[index])
             fixedSinceSave = true
             reevaluate()
+            writeStatusSnapshotIfDue()
             fixSession?.note = L10n.format(.fixRecheckResult, check.status.label, TimeText.format(check.checkedAt))
         }
         fixTask = task
@@ -6211,6 +6216,68 @@ final class AppModel {
         await banExpiryTask?.value
     }
 
+    // MARK: §95.3 status-snapshot.json
+
+    @ObservationIgnored private var lastStatusSnapshotAt: Date?
+    @ObservationIgnored private var statusSnapshotFailing = false
+    /// The last outcome (tests and the diagnostics read it).
+    private(set) var lastStatusSnapshotOutcome: StatusSnapshotWriter.Outcome?
+
+    /// After a check round, a wait change or an owner outage: writes `status-snapshot.json` into the sync folder, at most every
+    /// 30 s (a change inside that time goes out with the next trigger). Without a sync folder nothing is written or created.
+    /// The disk is touched off the main thread (a slow or stuck sync folder never freezes the app). A write error is logged once
+    /// until a write works again, so a broken folder does not spam the log.
+    @discardableResult
+    func writeStatusSnapshotIfDue() -> Task<StatusSnapshotWriter.Outcome, Never> {
+        guard let folder = syncFolder else { return Task { .noFolder } }
+        let now = deps.now()
+        guard StatusSnapshotWriter.isDue(last: lastStatusSnapshotAt, now: now) else {
+            lastStatusSnapshotOutcome = .throttled
+            return Task { .throttled }
+        }
+        lastStatusSnapshotAt = now                           // claimed now: a failing or slow disk is not retried inside 30 s
+        let states = servers.map { StatusSnapshotInput.ServerState(entry: $0, currentCID: rowStatus($0.id)?.currentCID, cidNotApplicable: isCIDNotApplicable($0.id)) }
+        let hasOwner = servers.contains(where: \.owner)
+        let ownerStore = OwnerStore(paths: deps.paths)
+        let qualityStore = QualityStore(fileURL: deps.paths.qualityFile)
+        let targets = servers.map { ($0.id, $0.host, $0.port) }
+        let waits = slotWaits
+        let version = deps.appVersion
+        let access = deps.syncFolderAccess
+        let previous = statusSnapshotTask
+        let task = Task { () -> StatusSnapshotWriter.Outcome in
+            _ = await previous?.value
+            let outcome = await Task.detached { () -> StatusSnapshotWriter.Outcome in
+                var latest: [UUID: QualityRecord] = [:]
+                for (id, host, port) in targets {
+                    if let record = qualityStore.recent(serverID: id, host: host, port: port, limit: 1).first { latest[id] = record }
+                }
+                let incidents = hasOwner ? ownerStore.incidents.load() : []
+                let snapshot = StatusSnapshotBuilder.make(StatusSnapshotInput(now: now, appVersion: version, servers: states, waits: waits,
+                                                                              incidents: incidents, quality: latest))
+                return StatusSnapshotWriter(access: access).write(snapshot, to: folder)
+            }.value
+            self.lastStatusSnapshotOutcome = outcome
+            switch outcome {
+            case .written:
+                self.statusSnapshotFailing = false
+            case .failed(let reason):
+                if !self.statusSnapshotFailing { self.logError(.sync, "statusSnapshot: \(reason)") }
+                self.statusSnapshotFailing = true
+            case .noFolder, .throttled:
+                break
+            }
+            return outcome
+        }
+        statusSnapshotTask = task
+        return task
+    }
+
+    @ObservationIgnored private var statusSnapshotTask: Task<StatusSnapshotWriter.Outcome, Never>?
+
+    /// For tests: waits until the queued status snapshot write is done.
+    func waitForStatusSnapshot() async { _ = await statusSnapshotTask?.value }
+
     // MARK: §69.2 widget
 
     /// Writes `widget-snapshot.json` (status, short CID, first three servers; no player IP) and reloads the widget.
@@ -6250,6 +6317,8 @@ final class AppModel {
         deps.defaults.set(folder.path, forKey: DefaultsKey.syncFolder)
         syncError = nil
         syncLastSuccess = nil
+        lastStatusSnapshotAt = nil
+        writeStatusSnapshotIfDue()                       // §95.3 the companion has data from the first minute
         return syncNow()
     }
 

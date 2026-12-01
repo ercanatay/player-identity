@@ -5,6 +5,11 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.35.0] - 2026-12-04
+
+### Added
+- **Status snapshot for the iPhone companion** (spec §95.3, Mac side) — when a sync folder is chosen (§71), the app writes `status-snapshot.json` into it: `{schemaVersion: 1, writtenAt (ISO 8601 UTC), appVersion, servers: [{id, label, host, port, lastCheck, verdict, cid, players?, maxPlayers?, map?, watched, owner}], waits, ownerIncidents (last 10), quality: {serverID: last result}}`. Atomic (temporary file + rename), **at most every 30 s**, after a check round, a wait change or an owner outage and when the folder is chosen. It is the only new file; nothing is written (or created) without a sync folder. It holds **no raw identity, no public or LAN address of yours, no notes and no file paths** — the CID is the full CID of the server entry. A write error is logged once in the error log (area `sync`) until a write works again. The iPhone app itself comes later (95b).
+
 ## [2.34.0] - 2026-12-03
 
 ### Added

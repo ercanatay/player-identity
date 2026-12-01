@@ -895,6 +895,9 @@ Quiet hours hold owner alerts back unless **Owner alerts ignore quiet hours** is
 
 CLI: `playeridentityctl owner status | incidents [--days N] | export --format csv|json|html --out <path> [--server host:port|index] [--hide-address]`. Exit 0 ok, 1 usage, 2 write error, 3 no server marked / not found.
 
+## Status snapshot for the iPhone companion (2.35, Mac side)
+With a sync folder chosen (§71) the app writes `status-snapshot.json` into it — atomically, at most every 30 s, after a check round, a wait change, an owner outage and when the folder is chosen (a change inside the 30 s goes out with the next trigger). Without a sync folder nothing is written or created. Schema: `{schemaVersion: 1, writtenAt, appVersion, servers: [{id, label, host, port, lastCheck, verdict, cid, players?, maxPlayers?, map?, watched, owner}], waits: [{id, serverID, label, host, port, startedAt, needSlots, players?, maxPlayers?, map?}], ownerIncidents: [last 10: {id, serverID, start, end?, durationSec?, lastMap?}], quality: {serverID: {ts, verdict, lossPct, jitterMs?, durationSec}}}`. `writtenAt` is ISO 8601 UTC. The CID is the server entry's full CID (none for GoldSrc 48 servers); there is no raw identity, no public / LAN address of yours, no note and no path. A write error is logged once (error log, `sync`) until a write works again.
+
 ## Accessibility and keyboard
 | Key | Where | Action |
 |---|---|---|
