@@ -230,6 +230,7 @@ struct ContentView: View {
             if let entry = model.servers.first(where: { $0.id == id }) {
                 ServerFormSheet(title: L10n.text(.serverEditTitle), confirmTitle: L10n.text(.actionOK), groups: model.serverGroups,
                                 draft: ServerDraft(entry: entry),
+                                ownerInfo: OwnerFormInfo(limitReached: model.ownerServers.count >= OwnerSettings.maxServers, menuBarOn: model.menuBarEnabled),
                                 onConfirm: { draft in
                                     model.updateServer(id: id, with: draft)
                                     sheet = nil

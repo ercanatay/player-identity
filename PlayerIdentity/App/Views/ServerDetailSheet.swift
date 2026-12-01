@@ -54,6 +54,8 @@ struct ServerDetailSheet: View {
     @State private var draft: AppealDraft?
     @State private var appealError: String?
     @State private var copied = false
+    @State private var showsDiscordReport = false
+    @State private var showsOwnerPanel = false
     @State private var banListText: String
     @State private var banListError: String?
     @State private var banListAppliedAll: String?
@@ -82,8 +84,19 @@ struct ServerDetailSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text(L10n.format(.serverDetailsTitle, entry?.label ?? ""))
-                .font(TypeScale.headline)
+            HStack {
+                Text(L10n.format(.serverDetailsTitle, entry?.label ?? ""))
+                    .font(TypeScale.headline)
+                Spacer()
+                if model.isOwner(serverID) {
+                    Button(L10n.text(.ownerPanelOpen)) { showsOwnerPanel = true }
+                        .controlSize(.small)
+                        .accessibilityIdentifier("openOwnerPanel")
+                }
+                Button(L10n.text(.discordUiReportButton)) { showsDiscordReport = true }
+                    .controlSize(.small)
+                    .accessibilityIdentifier("openDiscordReport")
+            }
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
@@ -128,6 +141,12 @@ struct ServerDetailSheet: View {
         .frame(width: 620)
         .task {
             if fixedSamples == nil { samples = await model.loadMetrics() }
+        }
+        .sheet(isPresented: $showsOwnerPanel) {
+            OwnerPanelSheet(model: model, serverID: serverID) { showsOwnerPanel = false }
+        }
+        .sheet(isPresented: $showsDiscordReport) {
+            DiscordReportSheet(model: model, serverID: serverID) { showsDiscordReport = false }
         }
     }
 

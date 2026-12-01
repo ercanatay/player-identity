@@ -62,6 +62,10 @@ struct AppDependencies {
     var routeRunner = RouteTestRunner()
     /// §89: the A2S_INFO query of a free-slot wait (the default asks nothing; the real one in `live()`).
     var slotWaitQuery: any SlotWaitQuerying = UnavailableSlotWaitQuery()
+    /// §94 owner monitoring: the A2S_INFO query (nothing by default) and the "is my own internet up" check (§85.4 ipify; the
+    /// default says yes, the real one in `live()`).
+    var ownerQuery: any OwnerQuerying = UnavailableOwnerQuery()
+    var ownerLocalCheck: @Sendable () async -> Bool = { true }
     /// §80/§81: GameTracker lookup of country and server information (the default makes no request).
     var gameTrackerFetcher: any GameTrackerFetching = UnavailableGameTrackerFetcher()
     /// §83.3 map image / banner download of the details panel (the default downloads nothing).
@@ -93,6 +97,10 @@ struct AppDependencies {
     var secretStore: any SecretStoring = InMemorySecretStore()
     /// §72.1: store of the RCON passwords (account `rcon.<serverID>`; in memory by default, the Keychain in `live()`).
     var rconSecretStore: any SecretStoring = InMemorySecretStore()
+    /// §93.5 the Discord webhook URLs (Keychain in the app, memory in tests; never in a backup, sync or export).
+    var webhookStore: any SecretStoring = InMemorySecretStore()
+    /// §93.5 the only code that posts to a webhook (nothing in tests; called only by a user's Send).
+    var webhookSender: any WebhookSending = UnavailableWebhookSender()
     /// §69.2: asks WidgetKit to reload the widget after `widget-snapshot.json` was written (no-op unless injected).
     var widgetReloader: any WidgetReloading = NoopWidgetReloader()
     /// §70.1: the GoldSrc master server of "Find Servers" (tests point it at an IP literal behind the fake transport).
@@ -164,6 +172,8 @@ struct AppDependencies {
         deps.spotlightIndexer = CoreSpotlightIndexer()
         deps.banRecordHTTP = URLSessionBanRecordHTTP()
         deps.secretStore = KeychainSecretStore()
+        deps.webhookStore = KeychainSecretStore(service: KeychainSecretStore.discordWebhookService)
+        deps.webhookSender = URLSessionWebhookSender()
         deps.rconSecretStore = KeychainSecretStore(service: RconKeychain.service)
         deps.widgetReloader = WidgetCenterReloader()
         deps.fileProbe = LocalFileProbe()
@@ -177,6 +187,9 @@ struct AppDependencies {
         deps.qualityKinds = SystemInterfaceKindProvider()
         deps.routeRunner = RouteTestRunner(traceroute: SystemTracerouteRunner(), asn: CymruASNLookup())
         deps.slotWaitQuery = UDPSlotWaitQuery()
+        deps.ownerQuery = UDPOwnerQuery()
+        let ownerIPClient = deps.publicIPClient
+        deps.ownerLocalCheck = { (try? await ownerIPClient.fetch()) != nil }
         deps.detectsCfgChanges = !AppModel.isRunningTests          // the test host never reads or snapshots the user's real game files
         deps.gameTrackerFetcher = GameTrackerFetcher()
         deps.gameTrackerImageLoader = URLSessionGameTrackerImageLoader()
@@ -214,7 +227,13 @@ final class AppModel {
     /// Public IP fetched in the last refresh; `nil` = could not be fetched or not checked yet.
     private(set) var publicIP: String?
     private(set) var servers: [ServerEntry] {
-        didSet { if servers != oldValue { syncSpotlight() } }
+        didSet {
+            guard servers != oldValue else { return }
+            syncSpotlight()
+            if servers.filter(\.owner).map(\.id) != oldValue.filter(\.owner).map(\.id) || servers.contains(where: { entry in oldValue.first { $0.id == entry.id }.map { $0.label != entry.label || $0.host != entry.host || $0.port != entry.port } ?? false }) {
+                reconcileOwnerMonitoring()
+            }
+        }
     }
     private(set) var snapshotState: SnapshotLoadResult
     /// `nil` until the first full refresh finishes.
@@ -339,6 +358,7 @@ final class AppModel {
             guard menuBarEnabled != oldValue else { return }
             MenuBarPreferences(showInMenuBar: menuBarEnabled).save(to: deps.defaults)
             updateAutoRefreshTimer()
+            reconcileOwnerMonitoring()
         }
     }
     /// §82.4/§82.6 "Auto refresh" (off by default) and its interval in minutes (1, 2, 5, 10, 15, 30, 60; default 15).
@@ -608,6 +628,7 @@ final class AppModel {
         slotWaitInterval = SlotWaitSettings(interval: dependencies.defaults.object(forKey: "slotWaitInterval") as? Int
                                             ?? SlotWaitSettings.defaultInterval).interval
         waitsFollowQuietHours = dependencies.defaults.object(forKey: "waitsFollowQuietHours") as? Bool ?? false
+        ownerSettings = Self.loadOwnerSettings(dependencies.defaults)
         mapRules = MapRuleStore(fileURL: dependencies.paths.mapRulesFile).load()
         cfgSets = CfgSetStore(fileURL: dependencies.paths.cfgSetsFile).load()
         notificationsEnabled = dependencies.defaults.object(forKey: DefaultsKey.notificationsEnabled) as? Bool ?? true
@@ -651,6 +672,7 @@ final class AppModel {
         observeSteamLifecycle()
         observeSystemWake()
         recoverInterruptedWaits()
+        reconcileOwnerMonitoring()
         if dependencies.detectsCfgChanges { detectCfgChanges() }
         reindexSpotlight()
         syncFolder = dependencies.defaults.string(forKey: DefaultsKey.syncFolder).flatMap {
@@ -1243,8 +1265,9 @@ final class AppModel {
     private(set) var metricsWriteFailure: MetricsRecorder.WriteFailure?
 
     /// Appends one sample per finished check, after the previous writes.
-    private func recordMetrics(_ samples: [MetricSample]) {
+    private func recordMetrics(_ samples: [MetricSample], fromOwner: Bool = false) {
         guard !samples.isEmpty else { return }
+        if !fromOwner { feedOwnerMonitor(samples) }
         let recorder = metrics
         let previous = metricsTask
         let tagged = samples.map { $0.tagged(profileTag) }
@@ -1617,6 +1640,7 @@ final class AppModel {
         servers[index].group = draft.resolvedGroup(existing: ServerOrganization.groups(servers))
         servers[index].favorite = draft.favorite
         markEdited()
+        if draft.owner != servers[index].owner { setOwner(draft.owner, for: id, enableMenuBar: draft.ownerEnableMenuBar) }
         reevaluate()
         resolveIfNeeded(draft.trimmedHost)
     }
@@ -2207,6 +2231,7 @@ final class AppModel {
     /// §86.3 the Mac goes to sleep: every running test ends ("the Mac went to sleep, the test was interrupted").
     func systemWillSleep() {
         slotWaitsPaused = true                                 // §89.3 the queries stop while the Mac sleeps
+        if ownerMonitoringActive { ownerMonitor.noteSleep() }  // §94.4 the sleep is "no measurement"
         for id in qualityTasks.keys {
             qualitySleepInterrupted.insert(id)
             qualityTasks[id]?.cancel()
@@ -2570,6 +2595,359 @@ final class AppModel {
         } catch {
             return .failure(.writeFailed(error.localizedDescription))
         }
+    }
+
+    // MARK: §94 server owner mode
+
+    enum OwnerEnableResult: Equatable {
+        case enabled
+        /// Continuous monitoring needs the menu bar mode: ask "Turn it on?" and call again with `enableMenuBar`.
+        case needsMenuBar
+        case limitReached
+        case unknownServer
+    }
+
+    /// §94.3 / §94.4 / §94.5 settings (Owner Panel); kept in the defaults of this Mac, never in the record or a sync.
+    var ownerSettings = OwnerSettings() {
+        didSet {
+            let clamped = ownerSettings.clamped
+            if clamped != ownerSettings { ownerSettings = clamped; return }
+            Self.saveOwnerSettings(ownerSettings, to: deps.defaults)
+            if ownerMonitoringActive { ownerMonitor.settings = ownerSettings }
+        }
+    }
+    @ObservationIgnored private lazy var ownerMonitor: OwnerMonitor = {
+        let monitor = OwnerMonitor(store: OwnerStore(paths: deps.paths), query: deps.ownerQuery, localOnline: deps.ownerLocalCheck, now: deps.now)
+        monitor.settings = ownerSettings
+        return monitor
+    }()
+    @ObservationIgnored private var ownerMonitorCreated = false
+    @ObservationIgnored private var ownerTask: Task<Void, Never>?
+    @ObservationIgnored private var ownerChain: Task<Void, Never>?
+
+    var ownerServers: [ServerEntry] { servers.filter(\.owner) }
+
+    func isOwner(_ id: UUID) -> Bool { servers.first { $0.id == id }?.owner ?? false }
+
+    private var ownerMonitoringActive: Bool { ownerMonitorCreated || (menuBarEnabled && servers.contains(where: \.owner)) }
+
+    private static func loadOwnerSettings(_ defaults: UserDefaults) -> OwnerSettings {
+        var settings = OwnerSettings()
+        settings.interval = defaults.object(forKey: "owner.interval") as? Int ?? settings.interval
+        settings.failThreshold = defaults.object(forKey: "owner.failThreshold") as? Int ?? settings.failThreshold
+        settings.highPingEnabled = defaults.object(forKey: "owner.highPingEnabled") as? Bool ?? settings.highPingEnabled
+        settings.highPingMs = defaults.object(forKey: "owner.highPingMs") as? Int ?? settings.highPingMs
+        settings.emptyEnabled = defaults.object(forKey: "owner.emptyEnabled") as? Bool ?? settings.emptyEnabled
+        settings.emptyHours = defaults.object(forKey: "owner.emptyHours") as? Int ?? settings.emptyHours
+        settings.ignoreQuietHours = defaults.object(forKey: "owner.ignoreQuietHours") as? Bool ?? settings.ignoreQuietHours
+        settings.hideAddress = defaults.object(forKey: "owner.hideAddress") as? Bool ?? settings.hideAddress
+        return settings.clamped
+    }
+
+    private static func saveOwnerSettings(_ settings: OwnerSettings, to defaults: UserDefaults) {
+        defaults.set(settings.interval, forKey: "owner.interval")
+        defaults.set(settings.failThreshold, forKey: "owner.failThreshold")
+        defaults.set(settings.highPingEnabled, forKey: "owner.highPingEnabled")
+        defaults.set(settings.highPingMs, forKey: "owner.highPingMs")
+        defaults.set(settings.emptyEnabled, forKey: "owner.emptyEnabled")
+        defaults.set(settings.emptyHours, forKey: "owner.emptyHours")
+        defaults.set(settings.ignoreQuietHours, forKey: "owner.ignoreQuietHours")
+        defaults.set(settings.hideAddress, forKey: "owner.hideAddress")
+    }
+
+    /// §94.2 "My server" (at most 10). Turning it on needs the menu bar mode: without it the result is `.needsMenuBar`
+    /// (the sheet asks "Turn it on?"); `enableMenuBar` is that answer. The ban behaviour of the server never changes.
+    @discardableResult
+    func setOwner(_ owner: Bool, for id: UUID, enableMenuBar: Bool = false) -> OwnerEnableResult {
+        guard let index = servers.firstIndex(where: { $0.id == id }) else { return .unknownServer }
+        if servers[index].owner == owner { return .enabled }
+        if owner {
+            guard ownerServers.count < OwnerSettings.maxServers else { return .limitReached }
+            if !menuBarEnabled {
+                guard enableMenuBar else { return .needsMenuBar }
+                menuBarEnabled = true
+            }
+        }
+        servers[index].owner = owner
+        markEdited()
+        return .enabled
+    }
+
+    /// Starts or stops the monitoring to match the marked servers and the menu bar mode.
+    func reconcileOwnerMonitoring() {
+        let targets = menuBarEnabled ? ownerServers.map { OwnerMonitor.Target(id: $0.id, label: $0.label.isEmpty ? $0.host : $0.label, host: $0.host, port: $0.port) } : []
+        if targets.isEmpty, !ownerMonitorCreated {
+            ownerTask?.cancel()
+            ownerTask = nil
+            return
+        }
+        ownerMonitorCreated = true
+        ownerMonitor.settings = ownerSettings
+        ownerMonitor.setTargets(targets)
+        if targets.isEmpty {
+            ownerTask?.cancel()
+            ownerTask = nil
+        } else if ownerTask == nil {
+            startOwnerLoop()
+        }
+    }
+
+    private func startOwnerLoop() {
+        let sleeper = deps.sleeper
+        ownerTask = Task { [weak self] in
+            while !Task.isCancelled {
+                guard let self else { return }
+                await self.ownerTick()
+                try? await sleeper.sleep(seconds: TimeInterval(self.ownerSettings.interval))
+            }
+        }
+    }
+
+    @discardableResult
+    private func enqueueOwner(_ operation: @escaping @MainActor () async -> Void) -> Task<Void, Never> {
+        let previous = ownerChain
+        let task = Task { @MainActor in
+            await previous?.value
+            await operation()
+        }
+        ownerChain = task
+        return task
+    }
+
+    /// One monitoring round (the timer and tests call it): servers whose last check is older than 60 s are asked, the others
+    /// reuse the check the normal monitoring made.
+    func ownerTick() async {
+        guard ownerMonitorCreated else { return }
+        let task = enqueueOwner { [self] in
+            let result = await ownerMonitor.tick()
+            recordMetrics(result.samples, fromOwner: true)
+            for alert in result.alerts { await deliverOwnerAlert(alert) }
+        }
+        await task.value
+    }
+
+    /// A check the normal monitoring made (refresh, watch) counts for an owner server: no second query for it.
+    private func feedOwnerMonitor(_ samples: [MetricSample]) {
+        guard ownerMonitorCreated, menuBarEnabled else { return }
+        let relevant = samples.filter { isOwner($0.serverID) }
+        guard !relevant.isEmpty else { return }
+        enqueueOwner { [self] in
+            for sample in relevant {
+                for alert in await ownerMonitor.observeExternal(serverID: sample.serverID, probe: OwnerProbe(sample: sample)) {
+                    await deliverOwnerAlert(alert)
+                }
+            }
+        }
+    }
+
+    /// For tests: waits until the queued owner work is done.
+    func waitForOwner() async { await ownerChain?.value }
+
+    /// Quit: the partial 5-minute buckets are written.
+    func flushOwnerForQuit() {
+        guard ownerMonitorCreated else { return }
+        ownerMonitor.writeBuckets()
+    }
+
+    /// §94.5 start / end / high ping / empty. Quiet hours hold it back unless "Owner alerts ignore quiet hours" is on.
+    private func deliverOwnerAlert(_ alert: OwnerMonitor.Alert) async {
+        let title: String
+        let body: String
+        switch alert.kind {
+        case .down(let failed):
+            title = L10n.text(.ownerAlertDownTitle)
+            body = L10n.format(.ownerAlertDownBody, alert.label, String(failed))
+        case .up(let seconds):
+            title = L10n.text(.ownerAlertUpTitle)
+            body = L10n.format(.ownerAlertUpBody, alert.label, OwnerText.duration(seconds))
+        case .highPing(let p95, let limit):
+            title = L10n.text(.ownerAlertPingTitle)
+            body = L10n.format(.ownerAlertPingBody, alert.label, String(p95), String(limit))
+        case .empty(let hours):
+            title = L10n.text(.ownerAlertEmptyTitle)
+            body = L10n.format(.ownerAlertEmptyBody, alert.label, String(hours))
+        }
+        var content = NotificationContent(key: "owner|\(alert.serverID.uuidString)|\(alert.at.timeIntervalSince1970)|\(title)", title: title, body: body)
+        content.serverID = alert.serverID
+        let quiet = ownerSettings.ignoreQuietHours ? nil : notificationPolicy.quiet
+        _ = await notificationDispatcher.deliver(content, enabled: notificationsEnabled, quiet: quiet)
+        await updateNotificationPermission(from: notificationDispatcher)
+    }
+
+    /// What the Owner Panel shows (read off the main thread).
+    struct OwnerPanelData: Sendable {
+        var now: Date
+        var summaries: [OwnerSummary]
+        var incidents: [OwnerIncident]
+        var gaps: [OwnerGap]
+        var uptimes: [OwnerAnalysis.UptimeResult]
+        var heatmap: [[Double?]]
+        var peak: (players: Int, at: Date)?
+        var maps: [(map: String, share: Double)]
+        var state: OwnerStatusData.State
+    }
+
+    func loadOwnerPanel(for id: UUID) async -> OwnerPanelData? {
+        guard servers.contains(where: { $0.id == id }) else { return nil }
+        let store = OwnerStore(paths: deps.paths)
+        let now = deps.now()
+        return await Task.detached {
+            let summaries = OwnerAnalysis.merged(store.summaries.load().filter { $0.serverID == id })
+            let incidents = store.incidents.load().filter { $0.serverID == id }
+            let gaps = store.gaps.load().filter { $0.serverID == id }
+            let status = OwnerExport.statusData(server: OwnerServerInfo(label: "", host: "", port: 0), summaries: summaries,
+                                                incidents: incidents, serverID: id, now: now, hideAddress: true)
+            return OwnerPanelData(now: now, summaries: summaries, incidents: incidents, gaps: gaps,
+                                  uptimes: OwnerAnalysis.windows.map { OwnerAnalysis.uptime(summaries, serverID: id, now: now, window: $0.seconds) },
+                                  heatmap: OwnerAnalysis.heatmap(summaries, serverID: id, now: now),
+                                  peak: OwnerAnalysis.peak(summaries, serverID: id, now: now, window: 30 * OwnerAnalysis.day),
+                                  maps: OwnerAnalysis.mapShare(summaries, serverID: id, now: now, window: 30 * OwnerAnalysis.day),
+                                  state: status.state)
+        }.value
+    }
+
+    /// The export texts of a marked server.
+    func ownerExport(for id: UUID, format: OwnerExportFormat) async -> String? {
+        guard let entry = servers.first(where: { $0.id == id }) else { return nil }
+        let store = OwnerStore(paths: deps.paths)
+        let now = deps.now()
+        let info = OwnerServerInfo(label: entry.label, host: entry.host, port: entry.port)
+        let hide = ownerSettings.hideAddress
+        return await Task.detached {
+            let summaries = store.summaries.load().filter { $0.serverID == id }
+            let incidents = store.incidents.load()
+            switch format {
+            case .csv: return OwnerExport.csv(summaries)
+            case .json: return OwnerExport.json(server: info, serverID: id, summaries: summaries, incidents: incidents, gaps: store.gaps.load(), now: now)
+            case .html:
+                return OwnerExport.statusHTML(OwnerExport.statusData(server: info, summaries: summaries, incidents: incidents, serverID: id, now: now, hideAddress: hide))
+            }
+        }.value
+    }
+
+    /// §94.7 `status.html` + `status.json` into a folder (or next to the chosen `.html` file).
+    func exportOwnerStatusPage(for id: UUID, to destination: URL) async -> Result<[URL], OwnerExportError> {
+        guard let entry = servers.first(where: { $0.id == id }) else { return .failure(.unknownServer) }
+        let store = OwnerStore(paths: deps.paths)
+        let now = deps.now()
+        let info = OwnerServerInfo(label: entry.label, host: entry.host, port: entry.port)
+        let hide = ownerSettings.hideAddress
+        return await Task.detached {
+            let page = OwnerExport.statusData(server: info, summaries: store.summaries.load(), incidents: store.incidents.load(),
+                                              serverID: id, now: now, hideAddress: hide)
+            return OwnerExport.writeStatusPage(page, to: destination)
+        }.value
+    }
+
+    // MARK: §93 Discord report
+
+    /// A report was copied or sent for this server and it has no appeal record yet: the window asks (never by itself).
+    var discordAppealPrompt: UUID?
+    @ObservationIgnored private let webhookGate = DiscordWebhookGate()
+
+    func hasWebhook(for id: UUID) -> Bool {
+        ((try? deps.webhookStore.secret(for: id.uuidString)) ?? nil)?.isEmpty == false
+    }
+
+    enum WebhookSaveError: Error, Equatable {
+        case invalid
+        case storage(String)
+    }
+
+    /// §93.5 validates the URL and keeps it in the Keychain only.
+    @discardableResult
+    func saveWebhook(_ text: String, for id: UUID) -> Result<Void, WebhookSaveError> {
+        guard servers.contains(where: { $0.id == id }), case .success(let webhook) = DiscordWebhookURL.parse(text) else { return .failure(.invalid) }
+        do {
+            try deps.webhookStore.setSecret(webhook.url.absoluteString, for: id.uuidString)
+            return .success(())
+        } catch {
+            return .failure(.storage("\(error)"))
+        }
+    }
+
+    func removeWebhook(for id: UUID) { try? deps.webhookStore.setSecret(nil, for: id.uuidString) }
+
+    /// What a report of this server is made from: the newest results the app holds. Nothing is queried.
+    func discordReportInput(for id: UUID) async -> DiscordReportInput? {
+        guard let entry = servers.first(where: { $0.id == id }) else { return nil }
+        let history = await loadHistory()
+        var input = DiscordReportInput(label: entry.label, host: entry.host, port: entry.port, now: deps.now())
+        input.playerName = config.name.isEmpty ? nil : config.name
+        let notApplicable = isCIDNotApplicable(id)
+        input.cidNotApplicable = notApplicable
+        if !notApplicable { let cid = rowStatus(id)?.currentCID ?? entry.cid; input.cid = cid.isEmpty ? nil : cid }
+        input.publicIP = publicIP
+        input.banStatus = rowStatus(id)?.ban?.status ?? entry.banCheck?.status
+        input.banCheckedAt = entry.banCheck?.checkedAt
+        if let diagnosis = lastDiagnoses[id] {
+            input.diagnosisVerdict = diagnosis.verdict
+            input.diagnosisAt = diagnosis.startedAt
+        } else if let line = history.filter({ $0.kind == .diagnose && $0.serverID == id }).max(by: { $0.ts < $1.ts }) {
+            input.diagnosisVerdict = DiagnosisVerdict(rawValue: line.new ?? "")
+            input.diagnosisAt = line.ts
+        }
+        input.quality = QualityStore(fileURL: deps.paths.qualityFile).recent(serverID: id, host: entry.host, port: entry.port, limit: 1).first
+        input.route = RouteStore(fileURL: deps.paths.routesFile).latest(serverID: id, target: entry.host)
+        if case .finished(.success(let result))? = banRecords[id] { input.banRecordActive = result.activeCount }
+        input.appeal = entry.appeal
+        var forbidden: [String] = [NSUserName(), NSFullUserName(), NSHomeDirectory(), deps.paths.home.path, ProcessInfo.processInfo.hostName,
+                                   Host.current().localizedName ?? ""]
+        if let raw = try? identity?.get().rawIDHex { forbidden.append(raw) }
+        forbidden += deps.localIPProvider.localAddresses().map(\.address)
+        input.forbidden = forbidden.filter { $0.count >= 3 }
+        return input
+    }
+
+    func discordReport(for id: UUID, options: DiscordReportOptions) async -> (result: DiscordReportResult, input: DiscordReportInput)? {
+        guard let input = await discordReportInput(for: id) else { return nil }
+        return (DiscordReport.build(input, options: options), input)
+    }
+
+    /// §93.5 "Copy": one part (or the whole report) to the clipboard; then the appeal question when there is no record.
+    @discardableResult
+    func copyDiscordReport(_ text: String, for id: UUID) -> Bool {
+        guard deps.pasteboard.write(text) else {
+            logError(.clipboard, "discordReport: pasteboardWriteFailed")
+            return false
+        }
+        noteDiscordReportShared(for: id)
+        return true
+    }
+
+    /// §93.5 "Open Discord": `discord://` when the app is there, else the web app in the browser.
+    @discardableResult
+    func openDiscord() -> Bool {
+        if let app = URL(string: "discord://"), deps.urlOpener.open(app) { return true }
+        guard let web = URL(string: "https://discord.com/app") else { return false }
+        return deps.urlOpener.open(web)
+    }
+
+    /// §93.5 "Send via Webhook": only ever called from the Send button, after the preview. 30 s between sends, `retry_after`
+    /// on 429, the HTTP result in the outcome; an evidence ZIP over 8 MB is not attached (and that is reported).
+    func sendDiscordReport(for id: UUID, options: DiscordReportOptions, attachEvidence: Bool) async -> WebhookOutcome {
+        guard let secret = (try? deps.webhookStore.secret(for: id.uuidString)) ?? nil, case .success(let webhook) = DiscordWebhookURL.parse(secret) else {
+            return .failed(L10n.text(.discordUiWebhookInvalid))
+        }
+        guard let (result, input) = await discordReport(for: id, options: options) else { return .failed(L10n.text(.discordUiNoServer)) }
+        let attachment = attachEvidence ? WebhookAttachment(name: "evidence.zip", data: DiscordEvidence.zip(result, input: input)) : nil
+        let sleeper = deps.sleeper
+        let outcome = await DiscordWebhookService.send(parts: result.parts, attachment: attachment, to: webhook, key: id.uuidString,
+                                                       sender: deps.webhookSender, gate: webhookGate, now: deps.now,
+                                                       pause: { try? await sleeper.sleep(seconds: $0) })
+        if outcome.isSuccess { noteDiscordReportShared(for: id) }
+        return outcome
+    }
+
+    private func noteDiscordReportShared(for id: UUID) {
+        if servers.first(where: { $0.id == id })?.appeal == nil { discordAppealPrompt = id }
+    }
+
+    /// "Create an appeal record? (channel: Discord, status: sent)": only when the user says yes.
+    func createDiscordAppeal(for id: UUID) {
+        discordAppealPrompt = nil
+        guard servers.first(where: { $0.id == id })?.appeal == nil else { return }
+        saveAppeal(Appeal(sentAt: deps.now(), channel: .discord, status: .sent), for: id)
     }
 
     // MARK: §92 config health check

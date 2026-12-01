@@ -148,6 +148,9 @@ struct ServerDraft: Sendable, Equatable {
     /// §31: existing or new group name (empty = no group) and favorite switch.
     var group: String = ""
     var favorite = false
+    /// §94.2 "My server" (edit sheet) and the answer to "Turn on the menu bar mode?".
+    var owner = false
+    var ownerEnableMenuBar = false
 
     init(label: String = "", host: String = "", portText: String = String(ServerEntry.defaultPort),
          group: String = "", favorite: Bool = false) {
@@ -161,6 +164,7 @@ struct ServerDraft: Sendable, Equatable {
     init(entry: ServerEntry) {
         self.init(label: entry.label, host: entry.host, portText: String(entry.port), group: entry.group ?? "",
                   favorite: entry.favorite)
+        owner = entry.owner
     }
 
     /// Group to store: an existing group with the same name keeps its spelling; empty → `nil`.

@@ -10,6 +10,7 @@ struct QualityTestSection: View {
     @State private var duration = QualityTestRequest.defaultDuration
     @State private var selected: QualityRecord?
     @State private var copied = false
+    @State private var showsReport = false
     @State private var showsRoute = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.openWindow) private var openWindow
@@ -66,6 +67,9 @@ struct QualityTestSection: View {
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("qualityTest")
         .onAppear { model.loadQualityRecords(for: serverID) }
+        .sheet(isPresented: $showsReport) {
+            DiscordReportSheet(model: model, serverID: serverID, source: .quality) { showsReport = false }
+        }
         .sheet(isPresented: $showsRoute) {
             RouteTestSheet(model: model, serverID: serverID) { showsRoute = false }
         }
@@ -117,8 +121,7 @@ struct QualityTestSection: View {
                 }
                 .controlSize(.small)
                 .accessibilityIdentifier("qualityCopy")
-                // The report (§93) has its place here; it comes in a later version.
-                Button(L10n.text(.qualityReport)) {}.controlSize(.small).disabled(true).help(L10n.text(.qualityComingSoon))
+                Button(L10n.text(.qualityReport)) { showsReport = true }.controlSize(.small).accessibilityIdentifier("qualityReport")
                 Button(L10n.text(.qualityRoute)) { showsRoute = true }.controlSize(.small)
             }
             // §92.6 a Fair / Poor result points to the config health check.

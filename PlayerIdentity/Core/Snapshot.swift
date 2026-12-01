@@ -38,6 +38,8 @@ struct ServerEntry: Codable, Sendable, Equatable, Identifiable {
     /// §81 GameTracker facts of the server page and the date of the last successful lookup.
     var gameTracker: GameTrackerInfo?
     var gameTrackerCheckedAt: Date?
+    /// §94 "My server": monitored for uptime and outages (at most 10); absent in old records → `false`.
+    var owner: Bool
 
     init(id: UUID = UUID(), label: String, host: String, port: Int = ServerEntry.defaultPort,
          cid: String = "", lastCheckedAt: Date? = nil, banCheck: BanCheck? = nil,
@@ -45,7 +47,7 @@ struct ServerEntry: Codable, Sendable, Equatable, Identifiable {
          banListURL: String? = nil, watch: Bool = false, notifications: ServerNotificationSettings? = nil,
          banRecord: BanRecordConfig? = nil, rconEnabled: Bool = false, rconPort: Int = ServerEntry.defaultPort,
          country: String? = nil, countryCheckedAt: Date? = nil,
-         gameTracker: GameTrackerInfo? = nil, gameTrackerCheckedAt: Date? = nil) {
+         gameTracker: GameTrackerInfo? = nil, gameTrackerCheckedAt: Date? = nil, owner: Bool = false) {
         self.id = id
         self.label = label
         self.host = host
@@ -68,11 +70,12 @@ struct ServerEntry: Codable, Sendable, Equatable, Identifiable {
         self.countryCheckedAt = countryCheckedAt
         self.gameTracker = gameTracker
         self.gameTrackerCheckedAt = gameTrackerCheckedAt
+        self.owner = owner
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, label, host, port, cid, lastCheckedAt, banCheck, group, favorite, order, note, appeal, banListURL, watch
-        case notifications, banRecord, rconEnabled, rconPort, country, countryCheckedAt, gameTracker, gameTrackerCheckedAt
+        case notifications, banRecord, rconEnabled, rconPort, country, countryCheckedAt, gameTracker, gameTrackerCheckedAt, owner
     }
 
     /// Fields added after schema 1 are optional when decoding (old records stay readable).
@@ -105,6 +108,7 @@ struct ServerEntry: Codable, Sendable, Equatable, Identifiable {
         // A damaged block reads as no information, never as a broken record.
         gameTracker = (try? container.decodeIfPresent(GameTrackerInfo.self, forKey: .gameTracker)) ?? nil
         gameTrackerCheckedAt = (try? container.decodeIfPresent(Date.self, forKey: .gameTrackerCheckedAt)) ?? nil
+        owner = (try? container.decodeIfPresent(Bool.self, forKey: .owner)) ?? false
     }
 
     func encode(to encoder: any Encoder) throws {
@@ -131,6 +135,7 @@ struct ServerEntry: Codable, Sendable, Equatable, Identifiable {
         try container.encodeIfPresent(countryCheckedAt, forKey: .countryCheckedAt)
         try container.encodeIfPresent(gameTracker, forKey: .gameTracker)
         try container.encodeIfPresent(gameTrackerCheckedAt, forKey: .gameTrackerCheckedAt)
+        if owner { try container.encode(owner, forKey: .owner) }
     }
 }
 

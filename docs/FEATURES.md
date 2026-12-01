@@ -873,6 +873,28 @@ The **Config Files** window (main window toolbar). It reads and, after your conf
 
 Inputs: the effective values (`userconfig.cfg` > `config.cfg` > engine default), the picked server's **A2S_RULES** limits (`sv_maxrate`, `sv_minrate`, `sv_maxupdaterate`, `sv_minupdaterate`; "Server rules could not be read; general values were used." when the query fails) and your last quality test. Each suggestion: severity (info / suggestion / warning), current → recommended, one-sentence reason, source ("server rule" / "general"). The header is always: "These are suggestions; the server's rules come first. Some tournament servers require certain values." **Apply** / **Apply Selected** use the §91 write path (preview, confirmation, snapshot, `*.appbak`, atomic replace, refused while the game runs); **Hide This Suggestion** is kept per key and per profile. A Fair / Poor quality result links here. CLI: `playeridentityctl cfg check [--server host:port] [--json]` (reads only; exit 0 no suggestion, 13 suggestions).
 
+## Discord-ready report (2.34)
+**Report…** (server details, quality card). Sources: ban check, diagnosis, quality, route, ban record / appeal, or the full report. Formats: Discord Markdown or plain text; language: English (default) or the app language. Content: title, server + `host:port`, date (UTC + local), player name, full CID, **public IP masked as `203.0.x.x`** (the "Show the full IP" switch shows it, with a "share only with the server admin" warning), short lines such as "Quality: Good · 0% loss · jitter 4 ms (30 s)". Never in a report: the raw identity, LAN addresses, computer / user names, file paths, route-stop addresses.
+
+Over 2000 characters the report is split at line ends into "Part i/n" messages (the preview shows a character counter and suggests the evidence ZIP). Delivery: **Copy**; **Open Discord** (`discord://`, else `https://discord.com/app`); optional **webhook per server** — URL must match `https://(discord.com|discordapp.com|ptb.discord.com|canary.discord.com)/api/webhooks/<id>/<token>`, stored **only in the Keychain** (service `tr.ercanatay.playeridentity.discordwebhook`; never in a backup, sync or export), posted only when you press Send, 30 s between sends per webhook, HTTP 429 `retry_after` respected, no mention can ping anyone, an evidence ZIP (≤ 8 MB, otherwise text only) can be attached. After a copy / send for a server without an appeal record the app asks whether to create one (channel Discord, status sent).
+
+CLI: `playeridentityctl report <host[:port]> [--source ban|diagnose|quality|route|all] [--format discord|text] [--lang en|app] [--full-ip]` prints only. Without these options `report` is still the §67 diagnosis report.
+
+## Server owner mode (2.34)
+**Edit a server → My server** (at most 10). Monitoring runs in the menu bar mode only (the app asks "Turn it on?" when it is off). A2S_INFO every 60 s (30–300 s), independent of the watch loop; if a watch / refresh check from the last 60 s exists it is used, so the same server is never asked twice. Raw samples: `metrics.jsonl` (30 days); 5-minute summaries `{ts, serverID, samples, okSamples, pingMin, pingAvg, pingMax, playersAvg, playersMax, maps}`: `owner-metrics.jsonl` (90 days).
+
+| Situation | Result |
+|---|---|
+| 3 failed checks in a row (2–10) and the local internet is up (ipify) | Outage starts at the first failed check; notification |
+| 3 failed checks and the local internet is down | No outage; the stretch is "no measurement (your connection)" |
+| Mac asleep / app closed | "No measurement": not an outage, out of the uptime; an open outage ends at the last measurement (no "back" alert) |
+| 2 successful checks in a row | Outage ends ("X is back after 14 min") |
+| 5-minute p95 above the limit (200 ms) / N hours without players (off by default) | Alert once, re-armed after recovery |
+
+Quiet hours hold owner alerts back unless **Owner alerts ignore quiet hours** is on. **Owner Panel** (server details): uptime 24 h / 7 d / 30 d / 90 d (successful ÷ all measurements; "no measurement" excluded, the coverage percentage shown under it), outage list, weekday × hour heat map of the average players, peak players, map share, the read-only RCON console (§72; no writing RCON), settings and exports. Exports: CSV (summaries), JSON (uptime, outages, summaries), **status page** `status.html` + `status.json` (one file with inline CSS / SVG, no external request, `Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; img-src data:`; name, `host:port` unless hidden, last state, 30 / 90 day uptime, last 10 outages, 24 h player chart; no player IP, CID or identity). The app does not host the page.
+
+CLI: `playeridentityctl owner status | incidents [--days N] | export --format csv|json|html --out <path> [--server host:port|index] [--hide-address]`. Exit 0 ok, 1 usage, 2 write error, 3 no server marked / not found.
+
 ## Accessibility and keyboard
 | Key | Where | Action |
 |---|---|---|

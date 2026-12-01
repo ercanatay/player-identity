@@ -304,6 +304,8 @@ enum LiteralScanner {
     private static let technicalPhrases = [
         "TSource Engine Query", "Application Support", "Xash3D FWGS", "do shell script", "unsupported protocol",
         "Power \\(", "Data migration:", "HH:mm:ss",
+        // §94 date pattern, the status page Content-Security-Policy and the page's doctype (markup, not UI copy).
+        "yyyy-MM-dd HH:mm", "default-src", "<!DOCTYPE html>", "<svg viewBox",
         "Notarized Developer ID",
         // §64.3 engine log lines matched verbatim (engine text, never shown as UI copy on their own).
         "Server is not responding", "Bad challenge", "NET_SendPacket ERROR", "Connection reset", "Invalid CD key",

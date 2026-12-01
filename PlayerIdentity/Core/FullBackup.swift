@@ -23,8 +23,12 @@ enum FullBackupFile: String, CaseIterable, Sendable {
     /// §91.8 the config sets and the config snapshots (`cfg-snapshots/` travels as one bundle entry).
     case cfgSets = "cfg-sets.json"
     case cfgSnapshots = "cfg-snapshots.json"
+    /// §94 owner mode: 5-minute summaries, outages and "no measurement" stretches (device specific, 90 days).
+    case ownerMetrics = "owner-metrics.jsonl"
+    case ownerIncidents = "owner-incidents.jsonl"
+    case ownerGaps = "owner-gaps.jsonl"
 
-    var isLineBased: Bool { self == .history || self == .metrics || self == .quality || self == .routes }
+    var isLineBased: Bool { [.history, .metrics, .quality, .routes, .ownerMetrics, .ownerIncidents, .ownerGaps].contains(self) }
 
     func url(in paths: AppPaths) -> URL {
         switch self {
@@ -36,6 +40,9 @@ enum FullBackupFile: String, CaseIterable, Sendable {
         case .routes: return paths.routesFile
         case .cfgSets: return paths.cfgSetsFile
         case .cfgSnapshots: return paths.cfgSnapshotsDirectory
+        case .ownerMetrics: return paths.ownerMetricsFile
+        case .ownerIncidents: return paths.ownerIncidentsFile
+        case .ownerGaps: return paths.ownerGapsFile
         }
     }
 }
@@ -163,7 +170,7 @@ struct FullBackupContent: Sendable {
                     continue
                 }
                 result.files.append((file, data))
-            case .history, .metrics, .quality, .routes:
+            case .history, .metrics, .quality, .routes, .ownerMetrics, .ownerIncidents, .ownerGaps:
                 let all = FullBackupValidator.lines(data)
                 let lines = all.filter { FullBackupValidator.decodes($0, file: file) }
                 guard !all.isEmpty else { continue }   // empty file: no data
@@ -344,6 +351,9 @@ enum FullBackupValidator {
         case .metrics: return (try? decoder.decode(MetricSample.self, from: line)) != nil
         case .quality: return (try? decoder.decode(QualityRecord.self, from: line)) != nil
         case .routes: return (try? decoder.decode(RouteRecord.self, from: line)) != nil
+        case .ownerMetrics: return (try? decoder.decode(OwnerSummary.self, from: line)) != nil
+        case .ownerIncidents: return (try? decoder.decode(OwnerIncident.self, from: line)) != nil
+        case .ownerGaps: return (try? decoder.decode(OwnerGap.self, from: line)) != nil
         case .profile, .watchState, .cfgSets, .cfgSnapshots: return false
         }
     }
@@ -426,7 +436,7 @@ enum FullBackupParser {
                 case .unsupportedSchema(let version): return .failure(.unsupportedRecordSchema(version))
                 case .corrupt, .missing: return .failure(.corruptFile(file.rawValue))
                 }
-            case .history, .metrics, .quality, .routes:
+            case .history, .metrics, .quality, .routes, .ownerMetrics, .ownerIncidents, .ownerGaps:
                 let lines = FullBackupValidator.lines(content)
                 guard lines.allSatisfy({ FullBackupValidator.decodes($0, file: file) }), record.lines == lines.count else {
                     return .failure(.corruptFile(file.rawValue))

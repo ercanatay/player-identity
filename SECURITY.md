@@ -57,6 +57,8 @@ The app is read-only by default. Files it writes:
 | `config.cfg`, `userconfig.cfg` (game folder) | The `name` and `model` lines, only after you confirm **Apply** or **Remove line**; and (2.33) whatever you confirm in the config file manager (restore, apply a set). Backups are kept as `*.appbak` and as snapshots. |
 | `autoexec.cfg` (game folder) | Only from the config file manager, after a difference preview and your confirmation; no other game file is ever written. |
 | `.../cfg-snapshots/`, `.../cfg-sets.json` | Config backups (device specific) and config sets (synced between your Macs) |
+| `.../owner-metrics.jsonl`, `.../owner-incidents.jsonl`, `.../owner-gaps.jsonl` | (2.34) Owner mode: 5-minute summaries, outages and "no measurement" stretches of the servers you marked "My server" (90 days; in the full backup, not in the sync folder). No player address, CID or identity. |
+| `status.html`, `status.json` | Only when you export a status page: one self-contained file, no external requests, no player address, CID or identity; you host it yourself |
 | Diagnostics ZIP | Only when you ask for it; IPs and the home path are redacted |
 
 Writes to game files are refused while the game is running; each one takes a snapshot and a `*.appbak` copy first and replaces the file atomically. The game's own `config.cfg.bak` is never touched.
@@ -69,6 +71,8 @@ Writes to game files are refused while the game is running; each one takes a sna
 | Release feed | `api.github.com` (HTTPS) |
 | Ban and server checks | The servers you add, over UDP, rate-limited |
 | Hostname resolution | System DNS resolver |
+| Owner mode (optional) | A2S_INFO (UDP) to the servers you marked "My server", about once a minute, only while the menu bar mode is on; the "is my own internet up" check uses `api.ipify.org` (HTTPS) and runs only when an outage is about to be announced |
+| Discord report (optional) | Only a webhook **you** saved for a server (`discord.com` family, HTTPS), only when you press Send; the URL lives in the Keychain only |
 
 The app sends no telemetry and does not upload your record, notes or history anywhere.
 

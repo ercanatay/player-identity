@@ -5,6 +5,20 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.34.0] - 2026-12-03
+
+### Added
+- **Discord-ready report** (spec §93) — **Report…** in the server details and the quality card: pick a source (ban check, diagnosis, quality, route, or the full report), Discord Markdown or plain text, English (default) or the app language. The preview shows a character counter; over 2000 characters it is split into "Part i/n" messages. The public IP is masked as `203.0.x.x` unless you switch on **Show the full IP** (with the "share only with the server admin" warning). The full CID is included; a raw identity, LAN addresses, computer / user names and file paths never are.
+- **Copy** (default), **Open Discord** (`discord://`, else the web app) and an optional **per-server webhook**: the URL is validated (`discord.com` / `discordapp.com` / `ptb.` / `canary.`), kept **only in the Keychain** (never in backups, sync or exports), sent only when you press Send, 30 s per webhook, HTTP 429 `retry_after` respected, the HTTP result shown; an evidence ZIP up to 8 MB can be attached (over it, only the text goes, and you are told). After a copy / send without an appeal record the app asks whether to create one (channel Discord, status sent).
+- CLI: `playeridentityctl report <host[:port]> --source ban|diagnose|quality|route|all [--format discord|text] [--lang en|app] [--full-ip]` prints the report (never sends). Plain `report <host>` stays the §67 diagnosis report; the Discord report starts when `--source`, `--format`, `--lang` or `--full-ip` is given.
+
+- **Server owner mode** (spec §94) — mark up to 10 servers as **My server** (edit the server; it needs the menu bar mode, the app asks "Turn it on?"). The app queries A2S_INFO every **60 s** (30–300), independent of the watch loop and **never twice** for the same server (a watch / refresh check from the last 60 s is used). Raw samples go to `metrics.jsonl` (30 days) and **5-minute summaries** to `owner-metrics.jsonl` (90 days).
+- **Outage detection:** 3 failed checks in a row (2–10) → the **local internet is confirmed** (ipify) before anything is announced; if your own connection is down the stretch is "no measurement (your connection)", not an outage. A sleeping Mac or a closed app is "no measurement" too (out of the uptime). 2 successes end an outage. `owner-incidents.jsonl` holds `{id, serverID, start, end?, durationSec?, lastMap, lastPlayers, confirmedLocalOnline}`; the no-measurement stretches are in `owner-gaps.jsonl`.
+- **Alerts:** outage start / end ("X is back after 14 min"), high response time (5-minute p95 over a limit, default 200 ms) and an empty server (N hours, off by default). Quiet hours hold them back unless **Owner alerts ignore quiet hours** is on.
+- **Owner Panel** (server details): uptime for 24 h / 7 d / 30 d / 90 d with the measured-coverage percentage, outage list, busy-hours heat map (weekday × hour), peak concurrent players, map share, the read-only RCON console (no writing RCON), the monitoring settings and exports.
+- **Export:** CSV (5-minute summaries), JSON, and a **status page** — `status.html` (one file, inline CSS / SVG, no external request, CSP `default-src 'none'; style-src 'unsafe-inline'; img-src data:`) plus `status.json`: name, `host:port` (can be hidden), last state, 30 / 90 day uptime, last 10 outages, player chart; never your IP, CID or identity. The app does not host it.
+- CLI: `playeridentityctl owner status | incidents [--days N] | export --format csv|json|html --out <path> [--server …] [--hide-address]` (reads the owner files; owner mode itself runs in the app).
+
 ## [2.33.0] - 2026-12-03
 
 ### Added

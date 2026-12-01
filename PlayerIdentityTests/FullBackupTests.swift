@@ -40,6 +40,12 @@ final class FullBackupTests: XCTestCase {
                               layers: QualityLayers(gateway: layer, icmp: layer, a2s: layer), verdict: .good, hint: .clean), now: now)
             try RouteStore(fileURL: paths.routesFile).append(
                 RouteRecord(ts: now, serverID: id, target: "192.0.2.20", rounds: 3, hops: [], verdict: .ok), now: now)
+            let owner = OwnerStore(paths: paths)                        // §94 owner mode files
+            try owner.summaries.append([OwnerSummary(ts: now, serverID: id, samples: 5, okSamples: 5, pingMin: 10, pingAvg: 20, pingMax: 30,
+                                                     playersAvg: 3, playersMax: 5, maps: ["de_dust2": 5])])
+            try owner.incidents.append([OwnerIncident(id: UUID(), serverID: id, start: now, end: now.addingTimeInterval(60), durationSec: 60,
+                                                      lastMap: "de_dust2", lastPlayers: 2, confirmedLocalOnline: true)])
+            try owner.gaps.append([OwnerGap(id: UUID(), serverID: id, start: now, end: now.addingTimeInterval(600), reason: .sleep)])
         }
         if results {                                                  // §91 config sets and snapshots
             try CfgSetStore(fileURL: paths.cfgSetsFile).save([CfgSet(name: "Set", entries: [CfgSetEntry(kind: .cvar, key: "rate", value: "25000")])])

@@ -334,6 +334,8 @@ enum SecretStoreError: Error, Sendable, Equatable {
 /// Generic password items of one service.
 struct KeychainSecretStore: SecretStoring {
     static let banRecordService = "tr.ercanatay.playeridentity.banrecord"
+    /// §93.5 Discord webhook URLs, one account per server id.
+    static let discordWebhookService = "tr.ercanatay.playeridentity.discordwebhook"
 
     let service: String
 

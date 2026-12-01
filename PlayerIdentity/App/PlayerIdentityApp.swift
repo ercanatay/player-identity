@@ -188,6 +188,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard alert.runModal() == .alertFirstButtonReturn else { return .terminateCancel }
         }
         model.endAllSlotWaitsForQuit()
+        model.flushOwnerForQuit()                              // §94 partial 5-minute buckets
         // §76.3: a broker this app started does not outlive the app.
         model.releaseOwnedSteamBrokers()
         // §74: an engine install is never cut off: a download/extraction is cancelled (temporary files removed), a

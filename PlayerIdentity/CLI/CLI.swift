@@ -137,6 +137,11 @@ enum CLICommand: Sendable, Equatable {
     case serversRefresh(watchedOnly: Bool, json: Bool)
     /// §86.8 `quality <host[:port]> [--duration 15|30|60] [--no-icmp] [--json]` (CLIQuality.swift).
     case quality(host: String, port: Int, duration: Int, includeICMP: Bool, json: Bool)
+    /// §94.8 `owner status | incidents [--days N] | export --format csv|json|html --out <path>` (CLIOwner.swift).
+    case owner(OwnerCLICommand, json: Bool)
+    /// §93.6 `report <host[:port]> [--source ban|diagnose|quality|route|all] [--format discord|text] [--lang en|app] [--full-ip]`
+    /// (CLIDiscord.swift): prints the report; the CLI never sends a webhook.
+    case discordReport(target: String, options: DiscordReportOptions)
     /// §91.8 `cfg snapshot | list | diff <a> [<b>] | restore <id> [--keys k1,k2] --yes | sets list | sets apply <name> --yes`
     /// (CLICfg.swift).
     case cfg(CfgCommand, json: Bool)
@@ -207,12 +212,12 @@ enum CLIParser {
             }
             switch name {
             case "--json", "--version", "--help", "-h", "--no-metrics", "--check", "--install", "--yes", "--watch",
-                 "--fail-on-ban", "--unmasked", "--macos-identity", "--no-country", "--all", "--refresh", "--watched",  "--no-icmp", "--asn", "--count-bots", "--all-watched":
+                 "--fail-on-ban", "--unmasked", "--macos-identity", "--no-country", "--all", "--refresh", "--watched",  "--no-icmp", "--asn", "--count-bots", "--all-watched", "--full-ip", "--hide-address":
                 guard inlineValue == nil else { return .failure(CLIUsageError(message: "\(name) takes no value")) }
                 flags.insert(name == "-h" ? "--help" : name)
             case "--raw-id", "--cid", "--timeout", "--app", "--out", "--label", "--group", "--days", "--confirm", "--server",
                  "--identity", "--minutes", "--duration", "--rounds", "--slots", "--interval", "--maps", "--min-players",
-                 "--min-free-slots", "--keys":
+                 "--min-free-slots", "--keys", "--source", "--format", "--lang":
                 guard options[name] == nil else { return .failure(CLIUsageError(message: "\(name) given twice")) }
                 if let inlineValue {
                     options[name] = inlineValue
@@ -242,6 +247,12 @@ enum CLIParser {
         if flags.contains("--yes"), !["update", "restore", "servers", "engine", "join", "cfg"].contains(command) {
             return .failure(CLIUsageError(message: "--yes is only valid for update, restore, servers remove, "
                                           + "engine install-compatible and join"))
+        }
+        if flags.contains("--hide-address"), command != "owner" {
+            return .failure(CLIUsageError(message: "--hide-address is only valid for owner export"))
+        }
+        if flags.contains("--full-ip"), command != "report" {
+            return .failure(CLIUsageError(message: "--full-ip is only valid for report"))
         }
         if flags.contains("--all-watched"), command != "maprules" {
             return .failure(CLIUsageError(message: "--all-watched is only valid for maprules add"))
@@ -378,6 +389,9 @@ enum CLIParser {
                 rounds = value
             }
             return .success(.route(host: target.host, rounds: rounds, asn: flags.contains("--asn"), json: json))
+
+        case "owner":
+            return parseOwner(Array(rest), options: options, flags: flags, json: json)
 
         case "cfg":
             return parseCfg(Array(rest), options: options, flags: flags, json: json)
@@ -607,6 +621,37 @@ enum CLIParser {
             }
             return .success(.diagnoseMacIdentity(json: json))
         }
+        // §93.6 `report <host[:port]> [--source …] [--format …] [--lang …] [--full-ip]` prints the Discord-ready report; a plain
+        // `report` (or one with `--days` / `--out` / `--unmasked`) stays the §67 diagnosis report.
+        if command == "report", options.keys.contains(where: { ["--source", "--format", "--lang"].contains($0) }) || flags.contains("--full-ip") {
+            if let name = options.keys.first(where: { !["--source", "--format", "--lang"].contains($0) }) {
+                return .failure(CLIUsageError(message: "\(name) is not valid for the Discord report"))
+            }
+            if flags.contains("--unmasked") { return .failure(CLIUsageError(message: "use --full-ip for the Discord report")) }
+            if json { return .failure(CLIUsageError(message: "--json is not valid for report")) }
+            guard rest.count == 1, !rest[0].trimmingCharacters(in: .whitespaces).isEmpty else {
+                return .failure(CLIUsageError(message: "report needs exactly one <host[:port]>"))
+            }
+            let target = rest[0].trimmingCharacters(in: .whitespaces)
+            guard CLIServerTarget.isIndex(target) || CLIHostPort.parse(target) != nil else {
+                return .failure(CLIUsageError(message: "invalid <host[:port]>: \(rest[0])"))
+            }
+            var report = DiscordReportOptions()
+            if let text = options["--source"] {
+                guard let value = ReportSource(rawValue: text) else { return .failure(CLIUsageError(message: "--source must be ban, diagnose, quality, route or all")) }
+                report.source = value
+            }
+            if let text = options["--format"] {
+                guard let value = ReportFormat(rawValue: text) else { return .failure(CLIUsageError(message: "--format must be discord or text")) }
+                report.format = value
+            }
+            if let text = options["--lang"] {
+                guard let value = ReportLanguage(rawValue: text) else { return .failure(CLIUsageError(message: "--lang must be en or app")) }
+                report.language = value
+            }
+            report.fullIP = flags.contains("--full-ip")
+            return .success(.discordReport(target: target, options: report))
+        }
         let allowed: Set<String> = command == "diagnose" ? ["--timeout"] : command == "trend" ? ["--days"] : ["--days", "--out"]
         if let name = options.keys.first(where: { !allowed.contains($0) }) {
             return .failure(CLIUsageError(message: "\(name) is not valid for \(command)"))
@@ -729,6 +774,19 @@ enum CLIRunner {
                                                              local network (gateway ICMP), the path (server ICMP)
                                                              and the server (A2S_INFO), 2 probes per second per
                                                              layer; exit 0 good, 10 fair, 11 poor, 3 not measurable
+      report <host[:port]> [--source ban|diagnose|quality|route|all] [--format discord|text] [--lang en|app] [--full-ip]
+                                                             prints a short, redacted report for the server admin
+                                                             (Discord Markdown or plain text, split at 2000 characters;
+                                                             public IP masked unless --full-ip); never sends anything.
+                                                             With --source/--format/--lang/--full-ip this is the Discord
+                                                             report; without them `report` is the diagnosis report above
+      owner status [--server <host[:port]|index>] [--json]   uptime (24 h, 7 d, 30 d, 90 d) of the servers marked "My server"
+      owner incidents [--days N] [--server …] [--json]       outages of the last N days (default 30)
+      owner export --format csv|json|html --out <path> [--server …] [--hide-address]
+                                                             csv: 5-minute summaries; json: uptime, outages, summaries;
+                                                             html: status.html + status.json (one file, no external
+                                                             requests; <path> is a folder or ends in .html). Reads the
+                                                             owner files only; owner mode itself runs in the app (menu bar mode)
       cfg snapshot | list | diff <a> [<b>] | restore <id> [--keys k1,k2] --yes | sets list | sets apply <name> --yes [--json]
                                                              config.cfg / userconfig.cfg / autoexec.cfg backups, diffs,
                                                              restore and config sets; without --yes a write command only
@@ -861,6 +919,10 @@ enum CLIRunner {
         case .serversAdd(let entry, let label, let group, let watch, let json, let noCountry):
             return await serversAdd(entry: entry, label: label, group: group, watch: watch, json: json,
                                     noCountry: noCountry, context: context)
+        case .owner(let command, let json):
+            return await owner(command, json: json, context: context)
+        case .discordReport(let target, let options):
+            return await discordReport(target: target, options: options, context: context)
         case .cfg(let command, let json):
             return await cfg(command, json: json, context: context)
         case .mapRules(let command, let json):
