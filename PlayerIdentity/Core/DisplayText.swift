@@ -55,6 +55,8 @@ enum HistoryText {
         case .watchMapChanged: return L10n.text(.historyKindWatchMapChanged)
         case .configOverrideRemoved: return L10n.text(.historyKindConfigOverrideRemoved)
         case .diagnose: return L10n.text(.historyKindDiagnose)
+        case .qualityTest: return L10n.text(.historyKindQualityTest)
+        case .routeTest: return L10n.text(.historyKindRouteTest)
         }
     }
 
@@ -70,6 +72,10 @@ enum HistoryText {
             return StatusLevel.allCases.first { HistoryTransitions.levelName($0) == raw }?.label ?? raw
         case .appeal:
             return AppealStatus(rawValue: raw)?.label ?? raw
+        case .qualityTest:
+            return QualityVerdict(rawValue: raw)?.title ?? raw
+        case .routeTest:
+            return RouteVerdict(rawValue: raw).map { $0 == .ok ? L10n.text(.routeHintOk) : raw } ?? raw
         default:
             return raw
         }

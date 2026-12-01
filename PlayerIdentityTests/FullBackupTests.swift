@@ -14,7 +14,7 @@ final class FullBackupTests: XCTestCase {
 
     /// Writes a record with `servers` servers, history, metrics and (optionally) a watch state into `paths`.
     @discardableResult
-    private func seed(_ paths: AppPaths, servers: Int = 2, history: Int = 3, metrics: Int = 4, watch: Bool = true,
+    private func seed(_ paths: AppPaths, servers: Int = 2, history: Int = 3, metrics: Int = 4, watch: Bool = true, results: Bool = true,
                       now: Date = Date(timeIntervalSince1970: 1_793_000_000)) throws -> [ServerEntry] {
         let entries = (0..<servers).map { ServerEntry(label: "Server \($0)", host: "192.0.2.\(20 + $0)", watch: $0 == 0) }
         let snapshot = Snapshot(savedAt: now, gamedir: "valve", dataRoot: paths.defaultDataRoot.path, displayName: "N",
@@ -32,6 +32,14 @@ final class FullBackupTests: XCTestCase {
                 MetricSample(ts: now.addingTimeInterval(Double($0) * 60), serverID: id, host: "192.0.2.20", online: true,
                              ping: 40 + $0, players: $0, maxPlayers: 32, map: "de_dust2")
             })
+        }
+        if results, let id = entries.first?.id {          // §86 `quality.jsonl`, §87 `routes.jsonl`
+            let layer = LayerStats(sent: 60, recv: 60, late: 0, lossPct: 0, min: 30, avg: 41, median: 40, p95: 50, max: 70, jitter: 3, spikes: 0)
+            try QualityStore(fileURL: paths.qualityFile).append(
+                QualityRecord(ts: now, serverID: id, host: "192.0.2.20", port: 27015, durationSec: 30, iface: "wifi",
+                              layers: QualityLayers(gateway: layer, icmp: layer, a2s: layer), verdict: .good, hint: .clean), now: now)
+            try RouteStore(fileURL: paths.routesFile).append(
+                RouteRecord(ts: now, serverID: id, target: "192.0.2.20", rounds: 3, hops: [], verdict: .ok), now: now)
         }
         if watch, let id = entries.first?.id {
             try WatchStateStore(fileURL: paths.watchStateFile).save([id: WatchSnapshot(status: .ipOk, online: true, map: "de_dust2",
@@ -110,7 +118,7 @@ final class FullBackupTests: XCTestCase {
         XCTAssertThrowsError(try store.archive(kind: .manual, now: Date())) { XCTAssertEqual($0 as? FullBackupError, .nothingToBackUp) }
         XCTAssertNil(try store.create(.preRestore, now: Date()))
 
-        try seed(paths, watch: false)
+        try seed(paths, watch: false, results: false)
         let names = try XCTUnwrap(ZipArchive.read(store.archive(kind: .manual, now: Date()).data)).map(\.name)
         XCTAssertEqual(names, [FullBackupManifest.fileName, "profile.json", "history.jsonl", "metrics.jsonl"])
     }

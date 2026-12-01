@@ -1,7 +1,7 @@
 <!-- Source: specs/player-identity/spec.md; run scripts/sync-spec.sh -->
 # Ürün Spesifikasyonu — Cybokron Oyuncu Kimlik Kartı (macOS)
 
-Sürüm: 5.4.7 · Tarih: 2026-11-26 · Durum: uygulanacak (v5.0 → v5.1: §73 macOS donanım kimliği sağlığı; v5.1 → v5.2: §73 bağımsız inceleme düzeltmeleri — kimlik özelliği spec v2.25.0; v5.2 → v5.3: §74 uyumlu motoru kur — uygulama 2.25.0 build 53, özellik spec'i E0–E21; v5.3 → v5.4: §75 GoldSrc 48 desteği — uygulama 2.26.0 build 54; v5.4 → v5.4.1: §75 yakalanmış paketlerle düzeltme, §75.12; v5.4.1 → v5.4.2: §75.13 null-ticket doğrulama sınırı ve motor günlüğü kanıtı, R1 yeniden tanımlandı; v5.4.2 → v5.4.3: §75.14 bağımsız inceleme düzeltmeleri; v5.4.3 → v5.4.4: §75.15 son inceleme düzeltmeleri; v5.4.4 → v5.4.5: §75.16 CID'siz yetenek denemesi, DNS kaybında günlük eşleşmesi; v5.4.5 → v5.4.6: §75.17 ikinci paket kuralı; v5.4.6 → v5.4.7: §33.1 paylaşım kartı DURUM/BAN TİPİ, politika istisnası ve uzun metin kuralı, uygulama 2.26.1 build 55)
+Sürüm: 6.0 · Tarih: 2026-12-01 · Durum: uygulanacak (v5.9.1 → v6.0: §85–§96 yol haritası — bağlantı kalitesi, rota, karşılaştırma, boş yer beklemesi, harita kuralları, ayar dosyası yöneticisi, ayar sağlık kontrolü, Discord raporu, sunucu sahibi modu, iPhone arkadaşı; v5.0 → v5.1: §73 macOS donanım kimliği sağlığı; v5.1 → v5.2: §73 bağımsız inceleme düzeltmeleri — kimlik özelliği spec v2.25.0; v5.2 → v5.3: §74 uyumlu motoru kur — uygulama 2.25.0 build 53, özellik spec'i E0–E21; v5.3 → v5.4: §75 GoldSrc 48 desteği — uygulama 2.26.0 build 54; v5.4 → v5.4.1: §75 yakalanmış paketlerle düzeltme, §75.12; v5.4.1 → v5.4.2: §75.13 null-ticket doğrulama sınırı ve motor günlüğü kanıtı, R1 yeniden tanımlandı; v5.4.2 → v5.4.3: §75.14 bağımsız inceleme düzeltmeleri; v5.4.3 → v5.4.4: §75.15 son inceleme düzeltmeleri; v5.4.4 → v5.4.5: §75.16 CID'siz yetenek denemesi, DNS kaybında günlük eşleşmesi; v5.4.5 → v5.4.6: §75.17 ikinci paket kuralı; v5.4.6 → v5.4.7: §33.1 paylaşım kartı DURUM/BAN TİPİ, politika istisnası ve uzun metin kuralı, uygulama 2.26.1 build 55)
 Bu doküman **tek doğruluk kaynağıdır**. Dış bağlam, ek sözlü açıklama, üçüncü taraf kod veya analiz yoktur.
 Belirsizlik varsa doküman esas alınır; dokümanda yazmayan davranış eklenmez.
 
@@ -2434,3 +2434,526 @@ Listeyi kalabalıklaştırmadan bilgiye hızlı erişim: **harita** ve **sunucu*
 - **Tıklama:** küçük resme tıklama → sunucu ayrıntıları.
 - **Dar pencere:** Harita + Resim birlikte tooltip’e katlanır (mevcut `showsInfo` davranışı); katlanmışken Resim kolonu **gizlenir** (yer kaplamaz).
 - Tablo genişlik hesabı ve katlanma eşiği yeni kolona göre güncellenir; dar pencerede düzen bozulmaz.
+
+---
+
+# BÖLÜM VI — Yol haritası v6.0 (2026-12-01): bağlantı kalitesi, giriş akışı, oyuncu ayarları, topluluk, iPhone
+
+## 85. Genel çerçeve (v6.0)
+
+### 85.1 Kapsam
+Bu bölüm on yeni özelliği tanımlar (§86–§95). Hepsi mevcut altyapının (A2S sorgusu §ServerQuery, `metrics.jsonl`, izleme döngüsü, bildirimler §56, çoklu profil §61, klasör senkronu §71, salt-okunur RCON §72, menü çubuğu modu) üstüne kurulur. Bu bölümde yazmayan davranış eklenmez; çelişki olursa bu bölüm önceki bölümlerin önündedir, ama §1'in salt-okunurluk ilkesini yalnız §91.2'de yazılan biçimde genişletir.
+
+### 85.2 Değişmez kurallar (tüm §86–§95 için)
+1. **Oyun kendiliğinden başlatılmaz.** Hiçbir bekleme, kural veya bildirim oyunu kullanıcı tıklamadan açmaz; "Katıl" her zaman kullanıcı eylemidir ve mevcut katılma akışından (GoldSrc 48 §75, Steam kimliği onayı §76 dahil) geçer.
+2. **Kimlik değiştirilmez.** `.xash_id`, ham kimlik, CID hesaplaması ve donanım kimliği (§73) bu bölümdeki hiçbir özellik tarafından yazılmaz, döndürülmez, rastgeleleştirilmez. Ban'dan kaçmaya yönelik otomasyon (kimlik değiştirme, ban sonrası yeni kimlik, sunucuyu yanıltma) kapsam dışıdır ve eklenmez.
+3. **Telemetri yok.** Yeni uç noktalar yalnız §85.4'teki tabloda yazanlardır; hepsi kullanıcı eylemiyle veya açıkça açılan bir ayarla çalışır.
+4. **Belirsiz sonuç uydurulmaz.** Ölçülemeyen değer "ölçülemedi / veri yok" gösterilir; asla "iyi" veya "0" diye doldurulmaz (§ mevcut "unreachable/unknown" ilkesiyle aynı).
+5. **Sunucuya saygı.** Tek bir sunucuya giden toplam sorgu hızı hiçbir koşulda **2 paket/sn**'yi aşmaz (A2S + ICMP ayrı sayılır). Global eşzamanlı ölçüm akışı en fazla **4**.
+6. **Gizlilik.** Paylaşılan/dışa aktarılan her metin mevcut redaksiyon kurallarından geçer: ham kimlik, LAN IP'leri, bilgisayar adı, kullanıcı adı, dosya yolları asla yazılmaz.
+
+### 85.3 Fazlar ve sürümler
+| Faz | Bölümler | Uygulama sürümü |
+|---|---|---|
+| A — Bağlantı kalitesi | §86 kalite testi, §87 rota testi, §88 karşılaştırma | 2.31.0 |
+| B — Giriş akışı | §89 boş yer beklemesi, §90 harita kuralları | 2.32.0 |
+| C — Oyuncu ayarları | §91 ayar dosyası yöneticisi, §92 ayar sağlık kontrolü | 2.33.0 |
+| D — Topluluk | §93 Discord raporu, §94 sunucu sahibi modu | 2.34.0 |
+| E — iPhone | §95 iPhone arkadaşı (salt okunur) | 3.0.0 (Mac) + Companion 1.0 |
+
+Her faz ayrı PR, ayrı sürüm. Bir faz bitmeden sonrakine geçilmez. Her fazda: 26 dil l10n (§63 araç zinciri, parity testi yeşil), `docs/FEATURES.md` + `FEATURES.tr.md` + README güncellemesi, CHANGELOG, `sync-spec.sh --check` yeşil, tüm testler yeşil.
+
+### 85.4 Yeni ağ uç noktaları
+| Amaç | Uç nokta | Ne zaman |
+|---|---|---|
+| Kalite testi (§86) | Yapılandırılmış sunucular, **UDP A2S_INFO** + isteğe bağlı **ICMP echo** (SOCK_DGRAM/IPPROTO_ICMP, root gerekmez) | Kullanıcı testi başlatınca |
+| Yerel ağ geçidi (§86) | Varsayılan ağ geçidi, ICMP echo | Kalite testiyle birlikte |
+| Rota testi (§87) | `/usr/sbin/traceroute` süreci (UDP, `-n`) | Kullanıcı testi başlatınca |
+| ASN adı (§87, isteğe bağlı) | DNS TXT `<ters-ip>.origin.asn.cymru.com` | Ayar **açıksa** (varsayılan **kapalı**) |
+| Discord webhook (§93, isteğe bağlı) | Kullanıcının girdiği `https://discord.com/api/webhooks/…` | Yalnız "Gönder" tıklanınca |
+| Sahip izleme (§94) | Sahip sunucuları, UDP A2S_INFO | Menü çubuğu modu + sahip izleme açıkken |
+| İnternet erişim teyidi (§94) | Mevcut `https://api.ipify.org?format=json` | Yalnız bir kesinti ilan edilmeden önce |
+
+### 85.5 Yeni dosyalar (uygulama klasörü)
+| Dosya | İçerik | Saklama | Tam yedek (§49) | Senkron (§71) |
+|---|---|---|---|---|
+| `quality.jsonl` | §86 test sonuçları | sunucu başına 50 / 90 gün | evet | hayır (cihaza özgü ağ) |
+| `routes.jsonl` | §87 rota sonuçları | sunucu başına 20 / 90 gün | evet | hayır |
+| `waits.json` | §89 aktif beklemeler | yalnız aktifler | hayır | hayır |
+| `map-rules.json` | §90 kurallar | — | evet | evet |
+| `cfg-snapshots/` | §91 ayar anlık görüntüleri | gamedir başına 30 | evet | hayır |
+| `cfg-sets.json` | §91 ayar setleri | — | evet | evet |
+| `owner-metrics.jsonl` | §94 5 dk özetleri | 90 gün | evet | hayır |
+| `owner-incidents.jsonl` | §94 kesinti kayıtları | 365 gün | evet | hayır |
+| `status-snapshot.json` (senkron klasöründe) | §95 iPhone için özet | her kontrolde üzerine yazılır | hayır | evet (yalnız Mac yazar) |
+
+Discord webhook URL'leri dosyaya **yazılmaz**: Keychain (`tr.ercanatay.playeridentity.webhook.<serverID>`); yedek, senkron ve ayar dışa aktarımına girmez.
+
+### 85.6 Yeni geçmiş olayları (§ History)
+`qualityTest`, `routeTest`, `waitStarted`, `waitSlotFree`, `waitEnded`, `mapRuleMatched`, `cfgSnapshot`, `cfgApplied`, `cfgRestored`, `reportCopied`, `reportSent`, `ownerOutageStarted`, `ownerOutageEnded`. Alanlar mevcut olay şemasını izler (`ts`, `serverID`, `kind`, `summary`, isteğe bağlı `details`).
+
+---
+
+## 86. Bağlantı kalitesi testi (dalgalanma ve paket kaybı) — Faz A, 2.31.0
+
+### 86.1 Amaç
+"Lag benden mi, sunucudan mı?" sorusunu tek testle cevaplamak: ortalama ping yerine **dağılım, dalgalanma (jitter) ve kayıp** ölçülür; üç katman ayrı ayrı test edilir.
+
+### 86.2 Ölçülen üç katman
+| Katman | Yöntem | Ne anlatır |
+|---|---|---|
+| **Yerel ağ** | Varsayılan ağ geçidine ICMP echo | Wi-Fi/modem sorunu |
+| **Yol** | Sunucu IP'sine ICMP echo | İnternet yolu (sunucu ICMP'yi engelliyorsa "yanıt yok — sık görülür, sorun değil") |
+| **Sunucu süreci** | A2S_INFO | Oyun sunucusunun kendisi (yük, hız sınırı) |
+
+### 86.3 Yöntem
+- Süre seçenekleri: **15 / 30 / 60 sn**, varsayılan **30 sn**.
+- Hız: her katman için **2 Hz** (500 ms aralık). 30 sn → katman başına 60 deneme.
+- Her A2S denemesi **ayrı geçici UDP soketi** (ayrı kaynak port) kullanır; böylece yanıt-deneme eşleşmesi kesindir. `0x41` challenge yanıtı da "yanıt" sayılır (RTT = ilk yanıt paketine kadar geçen süre); challenge'a ayrıca cevap **verilmez** (ölçüm sırasında trafik iki katına çıkmasın).
+- Zaman aşımı **1000 ms**. Zaman aşımından sonra gelen yanıt **"geç"** sayılır; kayıp hesabında kayıp, ayrı sayaçta gösterilir.
+- ICMP: `socket(AF_INET, SOCK_DGRAM, IPPROTO_ICMP)` (macOS'ta root gerekmez). IPv6 hedefte ICMPv6 aynı biçimde.
+- Ağ geçidi: mevcut `Network.swift` arayüz bilgisinden. VPN tüneli aktifse ağ geçidi satırı "VPN tüneli — yerel ağ ölçülmedi" der.
+- Aynı sunucuda aynı anda tek test; sunucu başına **60 sn bekleme süresi** (cooldown). Global en fazla 4 eşzamanlı akış (§85.2-5).
+- Test sırasında uygulama uyku engellemez; Mac uyursa test **iptal** edilir ("Mac uyku moduna geçti, test yarıda kaldı").
+
+### 86.4 Hesaplanan değerler (katman başına)
+- Gönderilen, alınan, kayıp %, geç sayısı.
+- RTT: en düşük, ortalama, **medyan**, **p95**, en yüksek.
+- **Dalgalanma (jitter):** ardışık başarılı RTT'lerin mutlak farklarının ortalaması (ms). En az 10 başarılı örnek yoksa "ölçülemedi".
+- **Ani sıçrama sayısı:** RTT > medyan × 2 ve > medyan + 50 ms olan örnekler.
+
+### 86.5 Değerlendirme
+| Sonuç | Koşul (A2S katmanı) |
+|---|---|
+| **İyi** | kayıp < %1 **ve** jitter < 10 ms **ve** p95 < 100 ms |
+| **Orta** | kayıp < %5 **ve** jitter < 25 ms **ve** p95 < 180 ms |
+| **Kötü** | diğer her durum |
+| **Ölçülemedi** | A2S yanıt oranı %0 (→ "Sunucu yanıt vermiyor", ban kontrolünün "unreachable" metniyle aynı dil) |
+
+**Teşhis cümlesi** (en fazla bir tane, ilk uyan):
+1. Ağ geçidi kaybı ≥ %2 veya ağ geçidi jitter ≥ 15 ms → "Sorun büyük olasılıkla **yerel ağında** (Wi-Fi/modem). Kabloyla dene veya modeme yaklaş." Arayüz Wi-Fi ise bu ipucu eklenir.
+2. Ağ geçidi temiz, ICMP yol kaybı ≥ %2 → "Sorun **internet yolunda** (operatör veya sunucunun ağı). Rota testi (§87) ayrıntı verir."
+3. Ağ geçidi ve ICMP temiz, A2S kaybı ≥ %2 → "Ağ temiz; **sunucu** yavaş yanıt veriyor veya sorguları sınırlıyor. Oyun içi deneyim farklı olabilir."
+4. ICMP yanıt vermiyor, A2S temiz → teşhis cümlesi yok (ICMP engeli normal).
+5. Hepsi temiz → "Bağlantın bu sunucu için temiz."
+
+### 86.6 Arayüz
+- **Sunucu ayrıntıları → "Bağlantı kalitesi"** bölümü: süre seçici, **Testi başlat**, ilerleme çubuğu, **İptal**.
+- Test sırasında canlı grafik (Swift Charts): A2S RTT noktaları, kayıp anları kırmızı dikey çizgi.
+- Sonuç kartı: rozet (İyi/Orta/Kötü), üç katmanlı tablo (kayıp, medyan, p95, jitter), teşhis cümlesi, arayüz türü (Wi-Fi/Ethernet/VPN), tarih. Düğmeler: **Kopyala**, **Rapor oluştur** (§93), **Rota testi** (§87).
+- Önceki sonuçlar: son 5 test mini listesi; tıklanınca o sonucu gösterir.
+- Menü çubuğu sunucu alt menüsü: **Kalite testi** (sonuç tek satır: `İyi · %0 kayıp · 4 ms jitter`).
+- Klavye: ayrıntı panelinde `⌘T` testi başlatır/iptal eder. VoiceOver: grafik özeti "60 örnek, kayıp yüzde 0, medyan 42 ms".
+
+### 86.7 Saklama
+`quality.jsonl` satırı: `{ts, serverID, host, port, durationSec, iface, layers:{gateway,icmp,a2s:{sent,recv,late,lossPct,min,avg,median,p95,max,jitter,spikes}}, verdict, hint}`. Sunucu başına 50 / 90 gün. Yazma hatası durum satırında gösterilir (sessiz değil). Geçmişe `qualityTest` olayı.
+
+### 86.8 CLI, Kısayollar
+- `playeridentityctl quality <host[:port]> [--duration 15|30|60] [--no-icmp] [--json]`. Çıkış kodları: 0 İyi, 10 Orta, 11 Kötü, 3 ölçülemedi, mevcut genel kodlar korunur.
+- App Intent: **"Bağlantı kalitesini test et"** (sunucu parametresi) → kısa özet döner.
+- URL şeması: **eklenmez** (dışarıdan ağ testi tetiklenmesin).
+
+### 86.9 Kabul kriterleri
+1. 30 sn test her katman için 60±2 deneme gönderir; hız 2 Hz'i aşmaz (birim testi: zamanlayıcı sahte saatle).
+2. Geç yanıt kayıp sayılır, ayrı sayaçta görünür.
+3. Jitter hesabı bilinen dizilerle doğrulanır (ör. 40,50,40,50 → 10 ms).
+4. ICMP engelli sunucuda sonuç "Ölçülemedi" değil, ICMP satırı "yanıt yok" ve A2S'ye göre karar verilir.
+5. Teşhis kuralları §86.5 sırasıyla birim testli.
+6. Cooldown ve tek-test kuralı çalışır; iptal soketleri kapatır.
+7. CLI çıkış kodları doğru; `--json` şeması belgelenmiş.
+
+---
+
+## 87. Rota testi — Faz A, 2.31.0
+
+### 87.1 Amaç
+Gecikme veya kaybın **hangi durakta** başladığını göstermek; ara durakların ICMP hız sınırını yanlış alarm saymamak.
+
+### 87.2 Yöntem
+- `/usr/sbin/traceroute -n -q 3 -w 1 -m 30 <ip>` alt süreç olarak çalıştırılır (uygulama sandbox'sız; `Process`). IPv6 hedefte `/usr/sbin/traceroute6`.
+- **Tur sayısı:** varsayılan 3 (1–5 seçilebilir); her tur ayrı süreç; turlar ardışık. Durak başına toplam örnek = tur × 3.
+- Toplam süre üst sınırı **120 sn**; aşılırsa eldeki sonuçla bitirilir ("zaman sınırı").
+- Çıktı yerelleştirilmemiştir; ayrıştırıcı `LC_ALL=C` ortamıyla çalıştırır. `*` = yanıt yok.
+- Ters DNS **yapılmaz** (`-n`). İsteğe bağlı **ASN adı**: Ayarlar → Gizlilik → "Rota testinde ağ sahibini göster" (varsayılan kapalı) açıksa her genel IP için Team Cymru DNS TXT sorgusu.
+
+### 87.3 Durak sınıflandırma
+- 1\. durak: **yerel ağ geçidi**.
+- RFC 1918 özel aralıkları (10/8, 172.16/12 ve 192 ile başlayan /16 blok) → "yerel ağ"; 100.64/10 → **"operatör (CGNAT)"** (§ mevcut CGNAT açıklamasına bağlantı).
+- Son durak yanıt vermiyorsa: "Hedef yanıt vermedi — oyun sunucularında sık görülür; önceki duraklar normalse sorun değil."
+
+### 87.4 Yorum kuralları
+- **Ara durak kaybı yalnız o durakta varsa** (sonraki duraklarda kayıp < %5) → durak gri, not: "Bu durak sorulara yanıt vermiyor (hız sınırı); trafiği etkilemiyor."
+- **Kalıcı kayıp:** bir duraktan itibaren her durakta kayıp ≥ %5 → ilk böyle durak **kırmızı**, teşhis: "Kayıp N. durakta başlıyor ve hedefe kadar sürüyor."
+- **Kalıcı gecikme sıçraması:** bir durakta medyan, önceki durağa göre ≥ 40 ms artıyor **ve** sonraki tüm duraklarda bu artış korunuyorsa → turuncu; "N. durakta gecikme sıçrıyor." Okyanus aşırı bağlantılarda bu normal olabilir; ASN açıksa ülke/ağ değişimi notu eklenir.
+- N ≤ 2 ise teşhise "yerel ağın/modemin" eklenir.
+
+### 87.5 Arayüz
+- Kalite testi kartında ve sunucu ayrıntılarında **Rota testi** düğmesi; ayrı sayfa (sheet).
+- Tablo: #, adres (ve ASN), kayıp %, en düşük/medyan/en yüksek, durum rengi. Üstte teşhis cümlesi.
+- Grafik: duraklara göre medyan gecikme çizgisi.
+- **Kopyala / Rapor** (§93): paylaşımda 1. ve 2. durak ile tüm özel adresler **maskelenir** ("yerel ağ") — anahtar "Tam adresleri göster" yalnız o kopya için.
+
+### 87.6 Saklama, CLI
+- `routes.jsonl`: `{ts, serverID, target, rounds, hops:[{n, addr, asn?, sent, recv, min, median, max, cls}], verdict}`; sunucu başına 20 / 90 gün.
+- `playeridentityctl route <host> [--rounds 1..5] [--asn] [--json]`; çıkış: 0 sorun yok, 12 kalıcı kayıp/gecikme bulundu, 3 traceroute çalıştırılamadı.
+
+### 87.7 Kabul kriterleri
+1. Kaydedilmiş gerçek `traceroute` çıktılarıyla (IPv4, IPv6, `*` içeren, zaman sınırlı) ayrıştırıcı testleri.
+2. Yalnız-ara-durak kaybı yanlış alarm üretmez; kalıcı kayıp doğru durakta işaretlenir.
+3. ASN kapalıyken hiç DNS TXT sorgusu yapılmaz (test: sahte çözücü çağrı sayısı 0).
+4. Paylaşım metninde özel IP ve ilk iki durak yoktur.
+
+---
+
+## 88. Sunucu karşılaştırması — Faz A, 2.31.0
+
+### 88.1 Amaç
+"Bu akşam hangisinde oynayayım?" — 2–4 sunucuyu aynı ekranda kıyaslamak.
+
+### 88.2 Giriş
+- Sunucu listesinde 2–4 satır seçiliyken sağ tık / araç çubuğu **Karşılaştır** (`⌘⌥C`). 1 veya >4 seçimde devre dışı, ipucu: "2–4 sunucu seç".
+- Ayrı pencere (yeniden açılınca son seçim hatırlanır).
+
+### 88.3 İki mod
+**Geçmiş (varsayılan):** `metrics.jsonl` ve `quality.jsonl`'dan, aralık **24 saat / 7 gün** seçilebilir:
+- medyan ping, p95 ping, çevrimiçi oranı, ortalama oyuncu, en kalabalık saat, son kalite testi rozeti ve tarihi.
+- Bir sunucuda aralıkta < 10 örnek varsa sütunu "yetersiz veri".
+
+**Canlı:** **Canlı ölç (30 sn)** düğmesi seçili sunuculara aynı anda A2S kalite testi yapar (ICMP yok, sunucu başına **1 Hz**; toplam akış ≤ 4). Sonuçlar §86.4 değerleri olarak tabloya ve `quality.jsonl`'a yazılır.
+
+### 88.4 Görseller
+- Üst üste çizgi grafik (ping, zaman), çubuk grafik (kayıp %).
+- **Yoğunluk ısı haritası:** 7 günlük veriden saat (0–23) × sunucu, ortalama oyuncu; en az 50 örneği olmayan sunucu satırı gri.
+
+### 88.5 Öneri satırı
+- Puan = p95 ping (ms) + 20 × kayıp % + (çevrimiçi oranı < %95 ise 50). En düşük puan önerilir: "Öneri: **X** (en düşük gecikme ve kayıp)".
+- **Banlı** (son karar banned/rangeBanned) veya son durumu **unreachable** olan sunucu öneriye girmez; satırında not.
+- Eşit puanda (±5) öneri yazılmaz: "Belirgin fark yok."
+
+### 88.6 Dışa aktarma
+PNG (pencere görüntüsü, gizlilik: IP yok) ve CSV.
+
+### 88.7 Kabul kriterleri
+1. Puan ve hariç tutma kuralları birim testli.
+2. Canlı modda hız sınırı ve toplam akış sınırı korunur.
+3. Yetersiz veri doğru işaretlenir; boş grafik çökmez.
+
+---
+
+## 89. Boş yer beklemesi — Faz B, 2.32.0
+
+### 89.1 Amaç
+Dolu sunucuda yer açılınca haber vermek; kullanıcı tek tıkla katılır. **Otomatik katılma yoktur** (§85.2-1).
+
+### 89.2 Başlatma
+- Sunucu dolu iken (`players ≥ maxPlayers`) Katıl düğmesinin yanında **"Yer açılınca haber ver"**; satır menüsünde ve menü çubuğunda da.
+- Ayarlar (sheet): **gerekli boş yer** 1–4 (varsayılan 1; arkadaşlarla gireceksen artır), **en uzun bekleme** 15 dk / 30 dk (varsayılan) / 1 sa / 2 sa, **botları boş say** (varsayılan kapalı).
+- Son ban kararı banned/rangeBanned ise uyarı: "Bu sunucuda banlısın; yer açılsa da giremeyebilirsin. Yine de bekle?"
+- Aynı anda en fazla **3** bekleme. Aynı sunucuda ikinci bekleme açılamaz (mevcut bekleme gösterilir).
+
+### 89.3 İzleme
+- A2S_INFO her **10 sn** (5–30 sn ayarlanabilir). Boş yer = `maxPlayers − players` (+ "botları boş say" açıksa `+ bots`).
+- Sunucu 3 ardışık sorguda yanıt vermezse bekleme sürer ama satırda "yanıt yok" görünür; 5 dk sürerse bekleme biter ("Sunucu yanıt vermiyor").
+- Mac uyursa sorgu durur; uyanınca sürer. En uzun bekleme süresi duvar saatiyle sayılır; uyanınca süre dolmuşsa "Süre doldu" ile biter.
+- Uygulama çalışmalıdır. Pencere kapalıyken menü çubuğu modunda sürer. Menü çubuğu modu kapalı ve son pencere kapanıyorsa: "Bekleme sürüyor; uygulama arka planda açık kalsın mı?" (Evet → bu oturum için menü çubuğu simgesi gösterilir). Uygulamadan çıkarken aktif bekleme varsa onay (§ TerminationPolicy).
+
+### 89.4 Yer açılınca
+- Zamana duyarlı bildirim (interruption level `.timeSensitive`): "**X**'te yer açıldı (N/M) — harita de_dust2". Eylemler: **Katıl**, **Beklemeye devam**, **Bitir**.
+- Sessiz saatler: kullanıcı beklemeyi kendisi başlattığı için **atlanır** (bildirim gelir); Ayarlar'da "Beklemeler sessiz saatlere uysun" (varsayılan kapalı).
+- **Katıl** → mevcut katılma akışı (sunucu türüne göre §75/§76 onayları dahil). Bekleme biter (`waitEnded: joined`).
+- Bildirime 60 sn içinde tepki yoksa ve sunucu yeniden dolduysa bildirim güncellenir: "Yer yeniden doldu; beklemeye devam ediliyor." Bekleme sürer.
+- "Beklemeye devam" → bildirim kapanır, eşik bir sonraki **dolu→boş** geçişinde yeniden tetiklenir.
+
+### 89.5 Arayüz
+- Menü çubuğu: "Beklemeler (N)" alt menüsü; her satırda sunucu, oyuncu sayısı, kalan süre, **Bitir**.
+- Ana pencere sunucu satırında ⏳ rozeti; ayrıntılarda bekleme kartı (canlı oyuncu sayısı, kalan süre).
+- `waits.json` yalnız uygulama yeniden başlarsa beklemeleri **geri yüklemek için değil**, çökme sonrası "yarıda kalan beklemeler bitti" bilgisi için tutulur; yeniden başlatmada beklemeler **otomatik sürmez**.
+
+### 89.6 CLI, URL, Kısayollar
+- `playeridentityctl wait <host[:port]> [--slots 1..4] [--timeout 15m|30m|1h|2h] [--interval 5..30] [--count-bots]` — engelleyici; yer açılınca 0, süre dolunca 3, sunucu yanıtsız 4. CLI oyunu başlatmaz.
+- URL: `playeridentity://wait?host=…&port=…&slots=2` → uygulamada **onay sheet'i** açar (doğrudan başlatmaz).
+- App Intent: **"Boş yer bekle"**.
+
+### 89.7 Kabul kriterleri
+1. Hiçbir yolda oyun kullanıcı tıklamadan başlamaz (test: GameLaunch sahte nesnesi çağrı sayısı 0, tüm bekleme senaryolarında).
+2. Dolu→boş geçişi, eşik (slots), bot seçeneği, yeniden dolma, süre dolumu, uyku/uyanma (sahte saat) birim testli.
+3. 3 bekleme sınırı ve aynı-sunucu kuralı.
+4. Sessiz saat istisnası ayarla değişir.
+
+---
+
+## 90. Harita kuralları (harita bildirimi) — Faz B, 2.32.0
+
+### 90.1 Amaç
+"de_dust2 açılınca haber ver" — istenen harita ve koşul oluşunca bildirim.
+
+### 90.2 Kural modeli
+`MapRule { id, scope: server(serverID) | allWatched, maps: [desen], minPlayers?, minFreeSlots?, enabled }`
+- Desen: tam ad (`de_dust2`) veya sonda `*` joker (`de_*`, `cs_*`); büyük/küçük harf duyarsız; en fazla 20 desen/kural; toplam en fazla 50 kural.
+- `minPlayers` (0–64) ve `minFreeSlots` (0–4) isteğe bağlı.
+
+### 90.3 Değerlendirme
+- Kurallar **izlenen** sunucuların mevcut izleme döngüsünde değerlendirilir (yeni sorgu eklenmez). İzlenmeyen sunucuya kural eklenirken: "Kurallar yalnız izlenen sunucularda çalışır. İzlemeyi aç?"
+- **Tetikleme:** sunucu bir **harita oturumunda** (harita adı değişene kadar) koşulların hepsi ilk kez sağlandığında **bir kez**. Aynı harita oturumunda tekrar bildirim yok.
+- İlk gözlem (taban çizgisi) bildirim üretmez (mevcut kural). Kural oluşturulurken sunucu zaten eşleşen haritadaysa sheet'te satır içi bilgi: "Şu anda zaten de_dust2'de (12/20)."
+- Sessiz saatler ve sunucu bazlı bildirim modu (§56) uygulanır.
+
+### 90.4 Bildirim
+"**X** → de_dust2 (14/20)". Eylemler: **Katıl**; sunucu doluysa **Yer açılınca haber ver** (§89).
+
+### 90.5 Arayüz
+- Sunucu ayrıntıları → Bildirimler bölümü → **Harita kuralları** (liste, ekle/düzenle/sil).
+- Ayarlar → Bildirimler → **Harita kuralları (tüm izlenenler)**.
+- Harita alanında mevcut haritalardan öneri listesi (geçmiş `metrics.jsonl` harita adları).
+- Geçmişe `mapRuleMatched`.
+
+### 90.6 Senkron, CLI
+- `map-rules.json` senkronlanır (§71 birleştirme kuralı: kural `id` bazında son değiştirilen kazanır).
+- `playeridentityctl maprules list|add|remove [--json]`.
+
+### 90.7 Kabul kriterleri
+1. Joker eşleşme, oturum başına tek tetik, taban çizgisi, koşul birleşimi testli.
+2. İzlenmeyen sunucuda kural sessizce çalışmaz; arayüz izlemeyi önerir.
+3. Senkron birleştirme testi.
+
+---
+
+## 91. Ayar dosyası yöneticisi — Faz C, 2.33.0
+
+### 91.1 Amaç
+Oyuncunun `.cfg` dosyalarını **yedeklemek, farklarını görmek, geri yüklemek** ve profil başına **ayar setleri** tutmak.
+
+### 91.2 Yazma istisnasının genişletilmesi (§1 ve "Limits of writing" güncellenir)
+Uygulama, §15'e ek olarak yalnız şu durumda oyun dosyası yazabilir:
+- Dosyalar: gamedir'deki `config.cfg`, `userconfig.cfg`, `autoexec.cfg` (bu üçü dışında **hiçbir** dosya).
+- Yalnız bu bölümün (§91) ve §92'nin "Uygula/Geri yükle" akışlarıyla; her seferinde **fark önizlemesi + onay**.
+- Oyun çalışırken **yazma reddedilir** (mevcut kilit, §15).
+- Her yazımdan önce otomatik anlık görüntü (§91.3) **ve** mevcut `*.appbak` yedeği.
+- Yazım atomik (geçici dosya + yeniden adlandırma); satır sonları ve kodlama korunur; tanınmayan satırlar ve yorumlar **dokunulmadan** kalır.
+
+### 91.3 Anlık görüntüler
+- Konum: `cfg-snapshots/<profilID>/<gamedir>/<YYYYMMDD-HHMMSS>/` + `manifest.json` (`{createdAt, reason: manual|preWrite|changeDetected|preRestore, files:[{name, sha256, size}]}`).
+- Oluşma: **elle** ("Ayar yedeği al"), **yazmadan önce**, **değişiklik algılandı** (uygulama açılışında ve Yenile'de dosya özetleri son görüntüden farklıysa; günde en fazla 1).
+- Saklama: gamedir başına 30; en eski `changeDetected` önce silinir, `manual` en son.
+- Görüntüdeki `rcon_password` değeri **saklanır ama** arayüzde, farkta, dışa aktarmada `••••` gösterilir.
+
+### 91.4 Ayrıştırma ve fark
+- Satırlar sınıflandırılır: `bind "<tuş>" "<komut>"`, `unbind`, cvar ataması (`ad değer` / `ad "değer"`), `alias`, `exec`, yorum, diğer.
+- **Anlamsal fark** grupları: Tuş atamaları · Ağ · Görüntü · Ses · Fare/giriş · Diğer. (Gruplama sabit bir cvar→grup tablosuyla; tabloda olmayan → Diğer.) Değişti / eklendi / silindi işaretleri.
+- **Ham fark** sekmesi: satır bazlı birleşik fark.
+- Karşılaştırma: mevcut ↔ görüntü, görüntü ↔ görüntü.
+
+### 91.5 Geri yükleme
+- **Tümünü geri yükle** (dosya bazında) veya **seçerek** (anlamsal farktan anahtar onay kutuları).
+- Önce `preRestore` görüntüsü alınır; sonuç kartı: "N ayar geri yüklendi". Geçmişe `cfgRestored`.
+
+### 91.6 Ayar setleri
+- Set = adlandırılmış **anahtar alt kümesi** (cvar'lar ve bind'lar), tüm dosya değil. Örnek: "Turnuva", "Düşük ping", "Kayıt (demo)".
+- Oluşturma: mevcut dosyadan seçerek veya bir görüntüden.
+- **Uygula:** birleştirme — set'teki anahtar dosyada varsa satır değiştirilir, yoksa eklenir; diğer satırlara dokunulmaz.
+- **Hedef dosya:** bind'lar ve **arşivlenen** cvar'lar (sabit tabloda) → `config.cfg`; tabloda olmayan cvar'lar → `userconfig.cfg` (motor `config.cfg`'yi çıkışta yeniden yazdığı için arşivlenmeyen değerler orada kaybolur). Tablo kodda tek yerde, testli.
+- **Profille ilişkilendirme (§61):** profile en fazla bir set bağlanabilir; profil değiştirilince "Bu profilin ayar setini uygula?" sorulur (otomatik uygulanmaz).
+- **Yasak içerik** (set'e alınamaz, içe aktarmada reddedilir): `rcon_password`, `connect`, `retry`, `reconnect`, `quit`, `exit`, `kill`, `disconnect`, `writecfg`, `motd_write`, `cl_filterstuffcmd`, `exec` ile gamedir dışı veya `..` içeren yol, satır içinde `;` ile bu komutların zincirlenmesi.
+- **Paylaşma:** `.picfgset` (JSON: `{schemaVersion:1, name, entries:[{kind, key, value}]}`); içe aktarma önizleme gösterir, yasaklıları listeleyip dışarıda bırakır.
+
+### 91.7 Arayüz
+- Ana pencere → **Ayarlar dosyaları** (yeni sekme/sayfa): sol liste (görüntüler), sağ fark görünümü; araç çubuğu: Yedek al · Karşılaştır · Geri yükle · Setler.
+- Oyun çalışıyorsa üstte sarı şerit ve yazma düğmeleri devre dışı.
+
+### 91.8 Senkron, yedek, CLI
+- `cfg-sets.json` senkronlanır; görüntüler senkronlanmaz (cihaza özgü). Tam yedeğe ikisi de girer.
+- `playeridentityctl cfg snapshot|list|diff <a> [<b>]|restore <id> [--keys k1,k2] --yes|sets list|sets apply <ad> --yes [--json]`. Yazan komutlar `--yes` olmadan önizleme yapar; oyun çalışıyorsa çıkış 5.
+
+### 91.9 Kabul kriterleri
+1. Ayrıştırıcı: tırnaklı/tırnaksız değer, yorum, CRLF, BOM, bilinmeyen satır — gidiş-dönüş aynen (bayt eşitliği) korunur.
+2. Yasak içerik testleri (zincirleme `;` dahil).
+3. Yazma yalnız üç dosyaya; başka yol denendiğinde hata (test).
+4. Oyun çalışırken her yazma yolu reddedilir.
+5. Hedef dosya tablosu testli; birleştirme yalnız ilgili satırları değiştirir.
+6. Saklama/temizleme sırası testli.
+
+---
+
+## 92. Ayar sağlık kontrolü — Faz C, 2.33.0
+
+### 92.1 Amaç
+Ağ ve performans cvar'larını okuyup bağlantıya ve sunucuya göre **öneri** vermek. **Kendiliğinden hiçbir şey değiştirmez.**
+
+### 92.2 Kapsam
+Yalnız ağ/performans: `rate`, `cl_updaterate`, `cl_cmdrate`, `ex_interp`, `cl_cmdbackup`, `fps_max`, `cl_dlmax`. Görsel avantaj sağlayan ayarlar (parlaklık/gama hileleri, model/harita görünürlüğü vb.) **kapsam dışı**; bu listeye eklenmez.
+
+### 92.3 Girdiler
+- Etkin değerler: §15 "etkin değer" mantığıyla (`userconfig.cfg` > `config.cfg` > motor varsayılanı).
+- Sunucu sınırları (isteğe bağlı, sunucu seçiliyse): **A2S_RULES** ile `sv_maxrate`, `sv_minrate`, `sv_maxupdaterate`, `sv_minupdaterate`. Sorgu başarısızsa "sunucu kuralları okunamadı; genel değerler kullanıldı".
+- Son kalite testi (§86) varsa kayıp ve jitter.
+
+### 92.4 Kurallar
+| Ayar | Kontrol | Öneri metni (özet) |
+|---|---|---|
+| `rate` | < 20000 | 25000 (sunucunun `sv_maxrate`'i daha düşükse o değer) — düşük rate güncellemeleri kısar |
+| `cl_updaterate` | < 30 veya > `sv_maxupdaterate` | sunucu üst sınırı (genelde 60–101); sınırı aşan değer işe yaramaz |
+| `cl_cmdrate` | < `cl_updaterate` veya > 105 | `cl_updaterate` ile aynı, en fazla 105 |
+| `ex_interp` | ≥ 0.1 ve `cl_updaterate` ≥ 30 | `0.01` (motor değeri 1/`cl_updaterate`'e yükseltir) — sabit 0.1 isabet kaymasına yol açar |
+| `fps_max` | < `cl_cmdrate` | en az `cl_cmdrate`; **100** standart (GoldSrc fiziği 100 fps'e göre dengeli; bazı sunucular üstünü yasaklar) |
+| `cl_cmdbackup` | son testte A2S kaybı ≥ %2 ve değer < 4 | 4–6 — kayıplı hatlarda komut tekrarını artırır |
+| `cl_dlmax` | < 512 | 1024 — harita/model indirmeyi hızlandırır |
+
+Her öneri: **önem** (bilgi / öneri / uyarı), mevcut değer, önerilen değer, **neden** (tek cümle), kaynak ("sunucu kuralı" / "genel").
+Uyarı başlığı her zaman: "Bunlar öneridir; sunucunun kuralları önceliklidir. Bazı turnuva sunucuları belirli değerleri zorunlu tutar."
+
+### 92.5 Uygula
+- Öneri başına **Uygula** veya onay kutularıyla **Seçilenleri uygula** → §91 yazma yolu (görüntü + fark önizleme + onay). Oyun çalışırken devre dışı.
+- "Bu öneriyi gizle" (anahtar bazında, profil bazında saklanır).
+
+### 92.6 Arayüz
+- Ayarlar dosyaları sayfasında **Sağlık** sekmesi; sunucu seçici ("Genel" veya bir sunucu).
+- Kalite testi sonucu Kötü/Orta ise sonuç kartında bağlantı: "Ayar sağlık kontrolüne bak".
+
+### 92.7 CLI
+`playeridentityctl cfg check [--server host:port] [--json]` (yalnız okur; uygulama `cfg sets`/`restore` ile değil, uygulamada yapılır). Çıkış: 0 öneri yok, 13 öneri var.
+
+### 92.8 Kabul kriterleri
+1. Kural tablosu birim testli (sunucu sınırlı ve sınırsız durumlar).
+2. A2S_RULES başarısızken genel değerlerle çalışır, bunu söyler.
+3. Hiçbir yol onaysız yazmaz.
+4. Kapsam dışı cvar'lar için kural yoktur (test: kural listesi beyaz listeyle sınırlı).
+
+---
+
+## 93. Discord'a hazır rapor — Faz D, 2.34.0
+
+### 93.1 Amaç
+Ban, teşhis ve bağlantı sonuçlarını sunucu yöneticisine **doğru, kısa ve güvenli** biçimde iletmek; itiraz takibine bağlamak.
+
+### 93.2 Kaynaklar
+Ban kontrolü sonucu, bağlantı teşhisi (§64), kalite testi (§86), rota testi (§87), ban kaydı/kanıt (§68), itiraz (§ appeal) özeti. Rapor tek kaynaktan veya "Tam rapor" (hepsi) seçeneğiyle üretilir.
+
+### 93.3 İçerik
+- Başlık, sunucu adı ve `host:port`, tarih (UTC + yerel), sonuç, oyuncu adı (§15 etkin değer).
+- **CID**: varsayılan **tam** (yöneticinin unban için ihtiyacı). **Public IP**: varsayılan **maskeli** (`203.0.x.x`); "IP'yi tam göster" anahtarı (IP ban itirazı için gerekir) — açılınca uyarı: "Bu metni yalnız sunucu yöneticisiyle paylaş."
+- Asla: ham kimlik, LAN IP, bilgisayar/kullanıcı adı, dosya yolları (mevcut redaksiyon).
+- Bağlantı sonuçları kısa: "Kalite: İyi · %0 kayıp · jitter 4 ms (30 sn)".
+
+### 93.4 Biçimler ve dil
+- **Discord Markdown** (varsayılan), **düz metin**.
+- Rapor dili: **İngilizce** (varsayılan — yöneticiler çok dilli) veya uygulama dili.
+- Discord mesaj sınırı **2000 karakter**: aşarsa "Parça 1/2" diye bölünür veya kanıt `.zip` ek olarak önerilir. Önizlemede karakter sayacı.
+
+### 93.5 İletim
+1. **Kopyala** (varsayılan).
+2. **Discord'u aç** — `discord://` varsa, yoksa `https://discord.com/app` tarayıcıda.
+3. **Webhook ile gönder** (isteğe bağlı, sunucu başına): kullanıcı webhook URL'si girer; doğrulama: `https://(discord.com|discordapp.com|ptb.discord.com|canary.discord.com)/api/webhooks/<id>/<token>`. URL **Keychain**'de; yedek/senkron/dışa aktarmaya girmez, tanılamada maskelenir.
+   - Yalnız önizleme + **Gönder** tıklamasıyla; webhook başına **30 sn** bekleme; 429'da `retry_after` saygısı; HTTP sonucu kullanıcıya gösterilir.
+   - Kanıt ek dosyası webhook'la `multipart/form-data` (en fazla 8 MB; aşarsa ek gönderilmez, metin gönderilir ve söylenir).
+4. Gönderme/kopyalama sonrası, itiraz kaydı yoksa: "İtiraz kaydı oluşturulsun mu? (kanal: Discord, durum: gönderildi)".
+
+### 93.6 CLI
+`playeridentityctl report <host[:port]> [--source ban|diagnose|quality|route|all] [--format discord|text] [--lang en|app] [--full-ip]` — yalnız **yazdırır**; CLI webhook göndermez.
+
+### 93.7 Kabul kriterleri
+1. Redaksiyon testleri (ham kimlik, LAN IP, yol, kullanıcı adı hiçbir çıktıda yok).
+2. IP maskesi varsayılan; tam IP yalnız anahtarla.
+3. 2000 karakter bölme testi.
+4. Webhook URL doğrulaması, Keychain dışı hiçbir dosyada bulunmaması (tam yedek ve senkron çıktısında arama testi).
+5. Webhook isteği yalnız kullanıcı eylemiyle (test: gönderici sahte nesnesi zamanlayıcıyla asla çağrılmaz).
+
+---
+
+## 94. Sunucu sahibi modu — Faz D, 2.34.0
+
+### 94.1 Amaç
+Kendi sunucusunu işleten kullanıcıya çalışma süresi, kesinti ve yoğunluk raporu.
+
+### 94.2 İşaretleme
+- Sunucu düzenleme → **"Benim sunucum"** (en fazla 10). Ban kontrolü davranışı değişmez.
+- Sahip izleme **menü çubuğu modu** gerektirir; kapalıysa: "Sürekli izleme için menü çubuğu modu gerekir. Açılsın mı?"
+
+### 94.3 Örnekleme
+- A2S_INFO her **60 sn** (30–300 sn ayarlanabilir); izleme döngüsünden bağımsız, aynı sunucu için çift sorgu yapılmaz (izleme sorgusu son 60 sn içinde yapıldıysa onu kullanır).
+- Ham örnekler mevcut `metrics.jsonl`'a (mevcut 30 gün sınırı); ek olarak **5 dakikalık özetler** `owner-metrics.jsonl`'a: `{ts, serverID, samples, okSamples, pingMin, pingAvg, pingMax, playersAvg, playersMax, maps:{ad: örnekSayısı}}` — 90 gün.
+
+### 94.4 Kesinti algılama
+- **Kesinti başlar:** ardışık **3** başarısız sorgu (ayarlanabilir 2–10). İlan etmeden önce **yerel internet teyidi** (§85.4 ipify): başarısızsa kesinti **ilan edilmez**, aralık "ölçüm yok (senin bağlantın)" olarak işaretlenir.
+- Mac uyurken veya uygulama kapalıyken: "ölçüm yok"; kesinti sayılmaz, çalışma süresi hesabından çıkarılır.
+- **Kesinti biter:** ardışık **2** başarılı sorgu.
+- Kayıt (`owner-incidents.jsonl`): `{id, serverID, start, end?, durationSec?, lastMap, lastPlayers, confirmedLocalOnline:true}`.
+- Ek uyarılar (her biri kapalı/açık): **yüksek yanıt süresi** (5 dk p95 > eşik, varsayılan 200 ms), **boş sunucu** (N saat 0 oyuncu, varsayılan kapalı).
+
+### 94.5 Bildirim
+Kesinti başlangıcı ve bitişi ("X 14 dk sonra geri geldi"). Sessiz saatlere uyar; "Sahip uyarıları sessiz saatleri atlasın" ayarı (varsayılan kapalı).
+
+### 94.6 Raporlar (Sahip paneli)
+- Çalışma süresi: 24 sa / 7 g / 30 g / 90 g (= başarılı ölçüm / toplam ölçüm; "ölçüm yok" hariç; altında ölçüm kapsamı yüzdesi).
+- Kesinti listesi (süre, zaman, son harita).
+- Yoğunluk ısı haritası: gün (Pzt–Paz) × saat, ortalama oyuncu.
+- Zirve eşzamanlı oyuncu, harita payı (zaman yüzdesi).
+- Salt-okunur RCON (§72) kısayolu; yeni yazan RCON **yok**.
+
+### 94.7 Dışa aktarma ve durum sayfası
+- CSV/JSON.
+- **Durum sayfası:** tek dosyalık, bağımsız `status.html` (dış kaynak yok, satır içi CSS/SVG) + `status.json`. İçerik: sunucu adı, `host:port` (sahip isterse gizlenebilir), son durum, 30/90 gün çalışma süresi, son 10 kesinti, oyuncu grafiği. Uygulama barındırmaz; kullanıcı istediği yere yükler. Kullanıcı IP'si, CID, kimlik içermez.
+
+### 94.8 CLI
+`playeridentityctl owner status|incidents [--days N]|export --format csv|json|html --out <yol>`.
+
+### 94.9 Kabul kriterleri
+1. Kesinti durum makinesi (eşik, yerel internet teyidi, uyku boşluğu) sahte saat ve sahte ağ ile testli.
+2. 5 dk özetleme ve 90 gün budama testli.
+3. Durum sayfası dış istek içermez (test: HTML'de `http` kaynak yok, CSP meta `default-src 'none'; style-src 'unsafe-inline'; img-src data:`).
+4. Çift sorgu önleme testli.
+
+---
+
+## 95. iPhone arkadaşı (salt okunur) — Faz E, Mac 3.0.0 + Companion 1.0
+
+### 95.1 Amaç
+Mac'teki durumu telefonda görmek: izlenen sunucular, son ban kararları, beklemeler, sahip kesintileri. **Telefondan ban kontrolü yapılmaz** (telefonun çıkış IP'si farklı olduğu için sonuç yanlış olur).
+
+### 95.2 Mimari
+- Yeni hedef `PlayerIdentityCompanion` (iOS 18+, SwiftUI), bundle `tr.ercanatay.playeridentity.companion`. Paylaşılan kod: platformdan bağımsız model/kod (`Profile`, `Status`, `ServerQuery` A2S istemcisi, `L10n`, `WidgetSnapshot`) ortak bir Swift paketine (`PlayerIdentityShared`) taşınır; macOS'a özgü kod (motor, cfg, kimlik dosyası, Process) pakete girmez.
+- Sunucu/arka uç **yok**; push bildirimi **yok**.
+
+### 95.3 Veri kaynağı
+- §71 senkron klasörü. Kullanıcı Mac'te senkron klasörünü **iCloud Drive** içinde seçmiş olmalı; değilse iPhone kurulumu bunu adım adım anlatır.
+- iPhone klasörü `UIDocumentPickerViewController` ile seçer; güvenlik kapsamlı yer imi saklanır.
+- **Mac'te yeni:** her ban kontrolü / izleme turu / bekleme değişimi / kesinti sonrası senkron klasörüne `status-snapshot.json` yazılır (atomik; en sık 30 sn'de bir): `{schemaVersion:1, writtenAt, appVersion, servers:[{id, label, host, port, lastCheck, verdict, cid, players?, maxPlayers?, map?, watched, owner}], waits:[…], ownerIncidents:[son 10], quality:{serverID: son sonuç özeti}}`. Ham kimlik, IP, notlar **yok**.
+- iPhone senkron klasörüne **hiçbir şey yazmaz**.
+
+### 95.4 Ekranlar
+- **Sunucular:** liste (etiket, son karar rozeti ve zamanı "Mac'te 12 dk önce", oyuncu/harita). Çek-yenile.
+- **Ayrıntı:** son karar, CID (kopyala), son kalite sonucu, Mac'ten gelen özet; **Canlı sorgu** düğmesi telefondan A2S_INFO (Network framework) ile oyuncu/harita/ping gösterir — ping satırı "telefondan ölçüldü" etiketiyle.
+- **Beklemeler:** Mac'teki aktif beklemeler (salt okunur; iPhone'dan başlatılamaz/bitirilemez).
+- **Sahip:** sahip sunucularının son durumu ve kesintileri.
+- **Veri tazeliği:** `writtenAt` 1 saatten eskiyse üst şerit: "Mac'ten son veri 3 sa önce — Mac kapalı veya uyuyor olabilir."
+
+### 95.5 Bildirimler ve widget
+- `BGAppRefreshTask` ile `status-snapshot.json` değişimi okunur; ban kararı değişimi, kesinti başlangıcı/bitişi, bekleme "yer açıldı" için **yerel** bildirim. Açıkça: "Bildirimler anlık değildir; iOS arka plan yenilemesine bağlıdır." Anlık gerekiyorsa Mac bildirimleri esastır.
+- iOS widget'ı: mevcut widget düzenini (§69) yeniden kullanır (küçük/orta).
+
+### 95.6 Dağıtım ve gizlilik
+- TestFlight → App Store. Gizlilik etiketi "Veri Toplanmaz". 26 dil (Mac ile aynı küme).
+- Uygulama ağ erişimi: yalnız kullanıcı "Canlı sorgu"ya basınca ilgili sunucuya UDP.
+
+### 95.7 Kabul kriterleri
+1. iPhone senkron klasörüne yazmaz (test: dosya sistemi sahte nesnesi yazma çağrısı 0).
+2. `status-snapshot.json` şeması gidiş-dönüş testli; gizli alan içermez (arama testi).
+3. Eski veri şeridi `writtenAt` eşiğine göre.
+4. Ban kontrolü iPhone'da hiçbir yerden tetiklenemez.
+5. Paylaşılan paket macOS testleri ve iOS derlemesiyle yeşil.
+
+---
+
+## 96. Ortak: l10n, erişilebilirlik, belgeler, test (v6.0)
+
+- **l10n:** her fazın yeni anahtarları `L10nKey`'e ve 26 dilin tamamına; parity testi yeşil olmadan faz bitmez. Teknik terimler (CID, A2S, jitter, p95, ASN, webhook) çevrilmez.
+- **Erişilebilirlik:** tüm grafiklerin VoiceOver özeti; tüm yeni eylemler klavyeyle erişilebilir; Reduce Motion'da canlı grafik animasyonsuz.
+- **Ayarlar yerleşimi:** Genel → *Bağlantı testleri* (varsayılan süre, ASN anahtarı); Bildirimler → *Beklemeler*, *Harita kuralları*, *Sahip uyarıları*; yeni sayfa *Ayar dosyaları*; Gizlilik → ASN ve webhook açıklaması.
+- **Belgeler:** `docs/FEATURES.md` ve `FEATURES.tr.md`'ye her faz için yeni başlıklar; "Network access" ve "Limits of writing" tabloları §85.4 ve §91.2'ye göre güncellenir; README özellik listesi.
+- **Test:** her bölümün kabul kriterleri birim testi olarak; ağ ve süreç çağrıları protokol arkasında, sahte nesnelerle. Ağa gerçekten çıkan test yoktur. UI testleri yalnız kritik akış (bekleme başlat→bildirim eylemi; cfg uygula→onay).
+- **Kapsam dışı (eklenmez):** otomatik katılma, kimlik değiştirme/döndürme, ban atlatma, yazan RCON, görsel avantaj ayarları, telemetri, iPhone'dan ban kontrolü.
+
+### 87.8 Sıçrama ve sessiz kuyruk kuralları (v5.9.2 düzeltmesi)
+- Bir durak **kalıcı sıçrama** sayılmak için: (a) kendi medyanı, önceki **yanıt veren** durakların medyanından ≥40 ms yüksek **ve** (b) kendisinden sonra gelen **en az bir yanıt veren durak** (hedef dahil) da yüksek olmalı. Sonraki yanıt veren durak yoksa durak **"doğrulanamadı" (gri)** işaretlenir; kırmızı/turuncu verilmez ve çıkış kodu 12 üretilmez.
+- **Sessiz kuyruk erken bitirme:** son yanıt veren duraktan sonra **5 ardışık yanıtsız** durak görülürse traceroute süreci sonlandırılır; kalan TTL'ler "ölçülmedi" olarak raporlanır. Bu, 120 sn sınırının dolmasını önler ve turların tamamlanmasını sağlar. `-m 30` değeri değişmez.
+- Süre sınırı yine 120 sn'dir; erken bitirme "zaman sınırı" sayılmaz.
+- Testler: (a) sonraki yanıtlı durak yoksa sıçrama üretilmez, (b) sonraki durak da yüksekse sıçrama üretilir, (c) 5 ardışık yanıtsızda süreç durur ve turlar tamamlanır.

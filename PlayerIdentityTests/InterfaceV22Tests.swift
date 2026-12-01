@@ -127,9 +127,9 @@ final class InterfaceV22Tests: XCTestCase {
         let metadata = resources.appendingPathComponent("Metadata.appintents/extract.actionsdata")
         let object = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: metadata)) as? [String: Any])
         let actions = try XCTUnwrap(object["actions"] as? [String: Any])
-        // §66.4 adds "Diagnose Server" and "Copy Diagnosis Report".
+        // §66.4 adds "Diagnose Server" and "Copy Diagnosis Report"; §86 "Test Connection Quality" (no Siri shortcut).
         XCTAssertEqual(Set(actions.keys), ["CheckServerBanIntent", "ShowCIDIntent", "RefreshIntent",
-                                           "DiagnoseServerIntent", "CopyDiagnosisReportIntent"])
+                                           "DiagnoseServerIntent", "CopyDiagnosisReportIntent", "TestConnectionQualityIntent"])
         let shortcuts = try XCTUnwrap(object["autoShortcuts"] as? [[String: Any]])
         XCTAssertEqual(shortcuts.count, 5)
         let phraseKeys = shortcuts.flatMap { ($0["phraseTemplates"] as? [[String: Any]] ?? []).compactMap { $0["key"] as? String } }

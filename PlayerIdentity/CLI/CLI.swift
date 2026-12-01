@@ -65,6 +65,13 @@ struct CLIContext: Sendable {
     var steamBrokerEnvironment: any SteamBrokerEnvironment = SystemSteamBrokerEnvironment()
     /// §80/§81 `servers add` / `refresh-country` / `gt`: the GameTracker lookup (tests pass a fake; no real network).
     var gameTrackerFetcher: any GameTrackerFetching = UnavailableGameTrackerFetcher()
+    /// §86.8 `quality`: probes, gateway and interface kind (tests pass fakes; no real network).
+    var qualityRunner = QualityTestRunner()
+    var qualityGateway: any DefaultGatewayProviding = UnavailableGatewayProvider()
+    var qualityKinds: any InterfaceKindProviding = UnavailableInterfaceKindProvider()
+    var qualityInterfaces = InterfaceReporter()
+    /// §87.6 `route`: the traceroute process and the ASN lookup (tests pass fakes; no process, no DNS).
+    var routeRunner = RouteTestRunner()
 
     /// `profile.json` read by `status` (and for the identity/name defaults); `PLAYERIDENTITYCTL_SNAPSHOT` overrides it.
     var snapshotURL: URL {
@@ -91,7 +98,10 @@ struct CLIContext: Sendable {
                    now: { Date() },
                    executableURL: bundle.executableURL,
                    prompt: .terminal,
-                   gameTrackerFetcher: GameTrackerFetcher())
+                   gameTrackerFetcher: GameTrackerFetcher(),
+                   qualityRunner: QualityTestRunner(icmp: SystemICMPEcho(), a2s: UDPA2SProbe()),
+                   qualityGateway: SystemGatewayProvider(), qualityKinds: SystemInterfaceKindProvider(),
+                   routeRunner: RouteTestRunner(traceroute: SystemTracerouteRunner(), asn: CymruASNLookup()))
     }
 }
 
@@ -115,6 +125,10 @@ enum CLICommand: Sendable, Equatable {
     case serversGameTracker(target: String, refresh: Bool, json: Bool)
     /// §82.7 `servers refresh [--all|--watched] [--json]`: the light refresh (A2S_INFO + ban check) of the saved servers.
     case serversRefresh(watchedOnly: Bool, json: Bool)
+    /// §86.8 `quality <host[:port]> [--duration 15|30|60] [--no-icmp] [--json]` (CLIQuality.swift).
+    case quality(host: String, port: Int, duration: Int, includeICMP: Bool, json: Bool)
+    /// §87.6 `route <host[:port]> [--rounds 1..5] [--asn] [--json]` (CLIRoute.swift).
+    case route(host: String, rounds: Int, asn: Bool, json: Bool)
     /// §82.7 `servers auto-refresh [on|off] [--minutes N]`: reads or writes the setting in the saved record.
     case serversAutoRefresh(enable: Bool?, minutes: Int?, json: Bool)
     case serversRemove(target: String, yes: Bool, json: Bool)
@@ -174,11 +188,11 @@ enum CLIParser {
             }
             switch name {
             case "--json", "--version", "--help", "-h", "--no-metrics", "--check", "--install", "--yes", "--watch",
-                 "--fail-on-ban", "--unmasked", "--macos-identity", "--no-country", "--all", "--refresh", "--watched":
+                 "--fail-on-ban", "--unmasked", "--macos-identity", "--no-country", "--all", "--refresh", "--watched",  "--no-icmp", "--asn":
                 guard inlineValue == nil else { return .failure(CLIUsageError(message: "\(name) takes no value")) }
                 flags.insert(name == "-h" ? "--help" : name)
             case "--raw-id", "--cid", "--timeout", "--app", "--out", "--label", "--group", "--days", "--confirm", "--server",
-                 "--identity", "--minutes":
+                 "--identity", "--minutes", "--duration", "--rounds":
                 guard options[name] == nil else { return .failure(CLIUsageError(message: "\(name) given twice")) }
                 if let inlineValue {
                     options[name] = inlineValue
@@ -208,6 +222,12 @@ enum CLIParser {
         if flags.contains("--yes"), !["update", "restore", "servers", "engine", "join"].contains(command) {
             return .failure(CLIUsageError(message: "--yes is only valid for update, restore, servers remove, "
                                           + "engine install-compatible and join"))
+        }
+        if flags.contains("--asn"), command != "route" {
+            return .failure(CLIUsageError(message: "--asn is only valid for route"))
+        }
+        if flags.contains("--no-icmp"), command != "quality" {
+            return .failure(CLIUsageError(message: "--no-icmp is only valid for quality"))
         }
         if let flag = ["--no-country", "--all", "--refresh", "--watched"].first(where: flags.contains), command != "servers" {
             return .failure(CLIUsageError(message: "\(flag) is only valid for servers"))
@@ -318,6 +338,35 @@ enum CLIParser {
 
         case "engine":
             return parseEngine(rest, options: options, flags: flags, json: json)
+
+        case "route":
+            if let error = allow(["--rounds"]) { return .failure(error) }
+            guard rest.count == 1, let target = CLIHostPort.parse(rest[0]) else {
+                return .failure(CLIUsageError(message: "route needs exactly one <host[:port]>"))
+            }
+            var rounds = RouteTestRequest.defaultRounds
+            if let text = options["--rounds"] {
+                guard let value = Int(text), RouteTestRequest.roundChoices.contains(value) else {
+                    return .failure(CLIUsageError(message: "--rounds must be 1 to 5"))
+                }
+                rounds = value
+            }
+            return .success(.route(host: target.host, rounds: rounds, asn: flags.contains("--asn"), json: json))
+
+        case "quality":
+            if let error = allow(["--duration"]) { return .failure(error) }
+            guard rest.count == 1, let target = CLIHostPort.parse(rest[0]) else {
+                return .failure(CLIUsageError(message: "quality needs exactly one <host[:port]>"))
+            }
+            var duration = QualityTestRequest.defaultDuration
+            if let text = options["--duration"] {
+                guard let value = Int(text), QualityTestRequest.durations.contains(value) else {
+                    return .failure(CLIUsageError(message: "--duration must be 15, 30 or 60"))
+                }
+                duration = value
+            }
+            return .success(.quality(host: target.host, port: target.port, duration: duration,
+                                     includeICMP: !flags.contains("--no-icmp"), json: json))
 
         case "join":
             if let error = allow(["--server", "--identity"]) { return .failure(error) }
@@ -616,6 +665,17 @@ enum CLIRunner {
                                                              add a server to the saved record; its country is
                                                              looked up at gametracker.com unless --no-country
       servers remove <host:port|index> [--yes] [--json]      remove a server from the saved record
+      quality <host[:port]> [--duration 15|30|60] [--no-icmp] [--json]
+                                                             connection quality test: loss, jitter and delay of the
+                                                             local network (gateway ICMP), the path (server ICMP)
+                                                             and the server (A2S_INFO), 2 probes per second per
+                                                             layer; exit 0 good, 10 fair, 11 poor, 3 not measurable
+      route <host[:port]> [--rounds 1..5] [--asn] [--json]
+                                                             route test: where along the way delay or loss starts
+                                                             (traceroute -n, 3 rounds, 120 s at most); --asn asks
+                                                             Team Cymru's DNS for the network owner of public stops;
+                                                             exit 0 no problem, 12 persistent loss or delay jump,
+                                                             3 traceroute could not be run
       servers refresh [--all|--watched] [--json]             light refresh now: players, map and ping (A2S_INFO)
                                                              and the ban check of the saved servers
       servers auto-refresh [on|off] [--minutes N]            read or set the app's auto refresh (minutes: 1, 2,
@@ -723,6 +783,11 @@ enum CLIRunner {
         case .serversAdd(let entry, let label, let group, let watch, let json, let noCountry):
             return await serversAdd(entry: entry, label: label, group: group, watch: watch, json: json,
                                     noCountry: noCountry, context: context)
+        case .route(let host, let rounds, let asn, let json):
+            return await route(host: host, rounds: rounds, asn: asn, json: json, context: context)
+        case .quality(let host, let port, let duration, let includeICMP, let json):
+            return await quality(host: host, port: port, duration: duration, includeICMP: includeICMP, json: json,
+                                 context: context)
         case .serversRefresh(let watchedOnly, let json):
             return await serversRefresh(watchedOnly: watchedOnly, json: json, context: context)
         case .serversAutoRefresh(let enable, let minutes, let json):

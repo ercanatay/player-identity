@@ -17,8 +17,11 @@ enum FullBackupFile: String, CaseIterable, Sendable {
     case history = "history.jsonl"
     case metrics = "metrics.jsonl"
     case watchState = "watch-state.json"
+    /// §85.5 connection quality and route test results (device specific: in the backup, not in the sync folder).
+    case quality = "quality.jsonl"
+    case routes = "routes.jsonl"
 
-    var isLineBased: Bool { self == .history || self == .metrics }
+    var isLineBased: Bool { self == .history || self == .metrics || self == .quality || self == .routes }
 
     func url(in paths: AppPaths) -> URL {
         switch self {
@@ -26,6 +29,8 @@ enum FullBackupFile: String, CaseIterable, Sendable {
         case .history: return paths.historyFile
         case .metrics: return paths.metricsFile
         case .watchState: return paths.watchStateFile
+        case .quality: return paths.qualityFile
+        case .routes: return paths.routesFile
         }
     }
 }
@@ -148,7 +153,7 @@ struct FullBackupContent: Sendable {
                     continue
                 }
                 result.files.append((file, data))
-            case .history, .metrics:
+            case .history, .metrics, .quality, .routes:
                 let all = FullBackupValidator.lines(data)
                 let lines = all.filter { FullBackupValidator.decodes($0, file: file) }
                 guard !all.isEmpty else { continue }   // empty file: no data
@@ -162,7 +167,7 @@ struct FullBackupContent: Sendable {
                     joined.append(line)
                     joined.append(UInt8(ascii: "\n"))
                 }
-                if file == .history { result.counts.historyEntries = lines.count } else { result.counts.metricSamples = lines.count }
+                if file == .history { result.counts.historyEntries = lines.count } else if file == .metrics { result.counts.metricSamples = lines.count }
                 result.files.append((file, joined))
             case .watchState:
                 guard FullBackupValidator.watchCount(data) != nil else {
@@ -319,6 +324,8 @@ enum FullBackupValidator {
         switch file {
         case .history: return (try? decoder.decode(HistoryEntry.self, from: line)) != nil
         case .metrics: return (try? decoder.decode(MetricSample.self, from: line)) != nil
+        case .quality: return (try? decoder.decode(QualityRecord.self, from: line)) != nil
+        case .routes: return (try? decoder.decode(RouteRecord.self, from: line)) != nil
         case .profile, .watchState: return false
         }
     }
@@ -401,12 +408,12 @@ enum FullBackupParser {
                 case .unsupportedSchema(let version): return .failure(.unsupportedRecordSchema(version))
                 case .corrupt, .missing: return .failure(.corruptFile(file.rawValue))
                 }
-            case .history, .metrics:
+            case .history, .metrics, .quality, .routes:
                 let lines = FullBackupValidator.lines(content)
                 guard lines.allSatisfy({ FullBackupValidator.decodes($0, file: file) }), record.lines == lines.count else {
                     return .failure(.corruptFile(file.rawValue))
                 }
-                if file == .history { counts.historyEntries = lines.count } else { counts.metricSamples = lines.count }
+                if file == .history { counts.historyEntries = lines.count } else if file == .metrics { counts.metricSamples = lines.count }
             case .watchState:
                 guard FullBackupValidator.watchCount(content) != nil else { return .failure(.corruptFile(file.rawValue)) }
             }

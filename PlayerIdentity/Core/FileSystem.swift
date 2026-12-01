@@ -131,6 +131,16 @@ struct AppPaths: Sendable, Equatable {
         snapshotFile.deletingLastPathComponent().appendingPathComponent("identity-memory.json", isDirectory: false)
     }
 
+    /// §86.7: `~/Library/Application Support/tr.ercanatay.playeridentity/quality.jsonl` (connection quality results).
+    var qualityFile: URL {
+        snapshotFile.deletingLastPathComponent().appendingPathComponent("quality.jsonl", isDirectory: false)
+    }
+
+    /// §87.6: `~/Library/Application Support/tr.ercanatay.playeridentity/routes.jsonl` (route test results).
+    var routesFile: URL {
+        snapshotFile.deletingLastPathComponent().appendingPathComponent("routes.jsonl", isDirectory: false)
+    }
+
     /// §54: `~/Library/Application Support/tr.ercanatay.playeridentity/errors.json` (persisted error log).
     var errorsFile: URL {
         snapshotFile.deletingLastPathComponent().appendingPathComponent("errors.json", isDirectory: false)

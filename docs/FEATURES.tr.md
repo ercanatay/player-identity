@@ -770,6 +770,51 @@ IP adresleri maskelenir ve kullanıcının ana klasör yolu her dosyada değişt
 ### Kalıcı hata günlüğü
 `errors.json` (kaydın yanında), `update`, `backup`, `metrics`, `watch`, `login` alanlarında uygulamanın **son 50** hatasını (zaman, alan, mesaj) tutar. **Atomik** olarak yazılır, 50 girdilik bir döngüsel arabellek (ring buffer) olarak tutulur, başlangıçta yüklenir ve eksik olduğunda **boş bir dizi olarak oluşturulur**; bu sayede teşhis her zaman dosyayı içerir; hasarlı bir dosya yoksayılır. Bir hatanın kaydedilmesi **kullanıcıya asla yeni bir şey göstermez** — yalnızca teşhis için vardır; başarısız bir yazma `errorLogStatus` içine yansıtılır. CLI'ın paketi boş bir `errors.json` içerir.
 
+## Bağlantı kalitesi ve rota testi (2.31)
+**Bağlantı kalitesi** (sunucu ayrıntıları) **üç katmanı** ölçer; her katman **saniyede 2 deneme** ile 15, 30 (varsayılan) veya 60 saniye, zaman aşımı 1000 ms; zaman aşımından sonra gelen yanıt kayıp sayılır ve *geç* olarak ayrıca gösterilir.
+
+| Katman | Yöntem | Ne anlatır |
+|---|---|---|
+| **Yerel ağ** | Varsayılan ağ geçidine ICMP echo (`SOCK_DGRAM`/`IPPROTO_ICMP`, root gerekmez) | Wi-Fi / modem sorunları; VPN'de satır "VPN tüneli — yerel ağ ölçülmedi" der |
+| **Yol** | Sunucu IP'sine ICMP echo | İnternet yolu; sunucu ICMP'yi engelliyorsa "yanıt yok — sık görülür, sorun değil" |
+| **Sunucu** | A2S_INFO, her deneme için ayrı geçici UDP soketi; `0x41` challenge yanıtı yanıt sayılır, ona cevap verilmez | Oyun sunucusunun kendisi |
+
+Katman başına: gönderilen, alınan, geç, kayıp %, en düşük / ortalama / medyan / p95 / en yüksek, **jitter** (ardışık başarılı RTT'lerin mutlak farklarının ortalaması; on başarı gerekir), sıçrama sayısı (RTT medyanın iki katından ve medyan + 50 ms'den büyük).
+
+| Sonuç | Sunucu katmanı |
+|---|---|
+| **İyi** | kayıp < %1, jitter < 10 ms, p95 < 100 ms |
+| **Orta** | kayıp < %5, jitter < 25 ms, p95 < 180 ms |
+| **Kötü** | diğer her durum |
+| **Ölçülemedi** | sunucu hiç yanıt vermedi |
+
+Tek bir teşhis cümlesi, ilk uyan kural: ağ geçidi kaybı ≥ %2 veya jitter ≥ 15 ms → yerel ağ (Wi-Fi'de kablo / modeme yaklaş); yoksa ICMP kaybı ≥ %2 → internet yolu; yoksa A2S kaybı ≥ %2 → sunucu; ICMP engelli ve A2S temiz → cümle yok; her şey temiz → "temiz".
+
+Kurallar: aynı sunucuda aynı anda tek test ve 60 sn bekleme; aynı anda en fazla dört test; Mac uykuya geçince veya iptal edince test biter. Ayrıntılarda canlı grafik (kayıp anları kırmızı çizgi, VoiceOver özeti), sonuç kartı, **Kopyala** ve son beş test; menü çubuğu sunucu alt menüsünde tek satır özet; **⌘T** başlatır / iptal eder. Sonuçlar: `quality.jsonl` (sunucu başına 50, 90 gün; yazma hatası gösterilir) ve geçmişte `Kalite testi` olayı. CLI: `playeridentityctl quality <host[:port]> [--duration 15|30|60] [--no-icmp] [--json]` (çıkış 0 iyi, 10 orta, 11 kötü, 3 ölçülemedi). App Intent: *Bağlantı kalitesini test et*. Hiçbir URL şeması test başlatmaz.
+
+**Rota testi** `LC_ALL=C` ile `/usr/sbin/traceroute -n -q 3 -w 1 -m 30 <ip>` çalıştırır (IPv6 için `traceroute6`), **1–5 tur** (varsayılan 3), tur başına bir süreç, toplam **120 sn** (kesilirse "zaman sınırı" yazar). `*` yanıt yok demektir.
+
+| Durak | Anlamı |
+|---|---|
+| 1. | yerel ağ geçidi |
+| 10/8, 172.16/12, 192.168/16 | yerel ağ |
+| 100.64/10 | operatör (CGNAT) |
+| gri | kayıp yalnız o durakta — yönlendirici sorulara yanıt vermiyor (hız sınırı), trafik geçiyor |
+| kırmızı | bu duraktan hedefe kadar kayıp ≥ %5: "Kayıp N. durakta başlıyor…" |
+| turuncu | medyan önceki duraktan ≥ 40 ms yükseliyor ve sona kadar korunuyor |
+
+Yanıt vermeyen hedef oyun sunucularında normaldir ("önceki duraklar normalse sorun değil"). Sorun 1–2. duraktaysa teşhise "yerel ağın veya modemin" eklenir. **Ayarlar → Genel → Gizlilik → Rota testinde ağ sahibini göster** (varsayılan kapalı) her genel durak için Team Cymru DNS'ine (`origin.asn.cymru.com`) sorar. **Kopyala**, **Tam adresleri göster** o kopya için işaretli değilse ilk iki durağı ve tüm özel adresleri maskeler ("yerel ağ"). Sonuçlar: `routes.jsonl` (sunucu başına 20, 90 gün) ve geçmişte `Rota testi` olayı. CLI: `playeridentityctl route <host[:port]> [--rounds 1..5] [--asn] [--json]` (çıkış 0 sorun yok, 12 kalıcı kayıp veya gecikme sıçraması, 3 traceroute çalıştırılamadı). İki dosya da tam yedeğe girer, senkronlanmaz.
+
+## Sunucu karşılaştırması (2.31)
+Sunucu listesinde **2–4** satıra ⌘ ile tıkla (veya satır menüsünde *Karşılaştırmaya ekle*), sonra **Karşılaştır** (araç çubuğu, satır menüsü, **⌥⌘C**); 1 veya 4'ten fazla satırda devre dışıdır (*2–4 sunucu seç*). Pencere ayrıdır ve son seçimi hatırlar.
+
+| Mod | Kaynak | Değerler |
+|---|---|---|
+| **Geçmiş** (varsayılan; 24 sa / 7 gün) | `metrics.jsonl` + `quality.jsonl` | medyan ping, p95 ping, çevrimiçi oranı, ortalama oyuncu, en kalabalık saat, son kalite rozeti + tarihi; **10'dan az örnek → "Yetersiz veri"** |
+| **Canlı** (*Canlı ölç, 30 sn*) | A2S kalite testi, ICMP yok, sunucu başına **saniyede 1 deneme**, en fazla dört akış, §86 kuralları (sunucu başına tek test, 60 sn bekleme) | §86.4 değerleri; `quality.jsonl`'a da yazılır |
+
+Görseller: üst üste ping–zaman çizgileri, kayıp % çubukları ve **7 günlük yoğunluk ısı haritası** (saat × sunucu, ortalama oyuncu; 50'den az örneği olan sunucu gridir). **Öneri:** puan = p95 ping + 20 × kayıp % + (çevrimiçi < %95 ise 50); en düşük önerilir; **banlı** (ban kontrolü ya da son teşhis `banned` / `rangeBanned`) veya **ulaşılamayan** sunucu asla önerilmez ve satırında yazar; ±5 içindeki puanlar → *Belirgin fark yok.* Hiç ölçülmemiş kayıp puana bir şey katmaz, "—" görünür. **PNG** (içeriğin görüntüsü) ve **CSV** dışa aktarma; adlarda adres bulunmaz (IP veya host içeren etiket *Sunucu N* olur).
+
 ## Erişilebilirlik ve klavye
 | Tuş | Nerede | Eylem |
 |---|---|---|
@@ -833,6 +878,8 @@ Oyun verileri `~/Library/Application Support/Xash3D FWGS/<gamedir>` ve modeller 
 | Ban kontrolleri ve sunucu bilgisi | Yapılandırdığınız sunucular, **UDP** |
 | Güncelleme kontrolü ve indirme | `https://api.github.com/repos/ercanatay/player-identity/releases` ve sürüm varlıkları |
 | Host adları | Sistem DNS çözümleyicisi |
+| Bağlantı kalitesi (2.31) | Sunucu ve varsayılan ağ geçidiniz: **ICMP echo** ve UDP A2S_INFO, yalnız test başlattığınızda |
+| Rota testi (2.31) | `/usr/sbin/traceroute` süreci, yalnız başlattığınızda; "Ağ sahibini göster" açıksa (varsayılan kapalı) isteğe bağlı Team Cymru DNS TXT (`origin.asn.cymru.com`) |
 
 **Telemetri yoktur**. Notlar, geçmiş ve kayıt asla yüklenmez. Ban listesi URL'si ve sunucu sayfası yalnızca siz tıkladığınızda tarayıcınızda açılır.
 

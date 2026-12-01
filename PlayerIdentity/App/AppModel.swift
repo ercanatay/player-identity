@@ -52,6 +52,12 @@ struct AppDependencies {
     /// notification (off in tests, which call `systemDidWake()`).
     var banPacing: BanCheckPacing = .immediate
     var observesSystemWake = false
+    /// §86: the quality test's probes, gateway and interface kind (the defaults send nothing; real ones in `live()`).
+    var qualityRunner = QualityTestRunner()
+    var qualityGateway: any DefaultGatewayProviding = UnavailableGatewayProvider()
+    var qualityKinds: any InterfaceKindProviding = UnavailableInterfaceKindProvider()
+    /// §87: the route test (the default runs no process and asks no DNS; real ones in `live()`).
+    var routeRunner = RouteTestRunner()
     /// §80/§81: GameTracker lookup of country and server information (the default makes no request).
     var gameTrackerFetcher: any GameTrackerFetching = UnavailableGameTrackerFetcher()
     /// §83.3 map image / banner download of the details panel (the default downloads nothing).
@@ -162,6 +168,10 @@ struct AppDependencies {
         deps.observesSteamLifecycle = true
         deps.banPacing = .live
         deps.observesSystemWake = true
+        deps.qualityRunner = QualityTestRunner(icmp: SystemICMPEcho(), a2s: UDPA2SProbe())
+        deps.qualityGateway = SystemGatewayProvider()
+        deps.qualityKinds = SystemInterfaceKindProvider()
+        deps.routeRunner = RouteTestRunner(traceroute: SystemTracerouteRunner(), asn: CymruASNLookup())
         deps.gameTrackerFetcher = GameTrackerFetcher()
         deps.gameTrackerImageLoader = URLSessionGameTrackerImageLoader()
         deps.hoverPresenterFactory = { HoverPanelPresenter() }
@@ -238,6 +248,11 @@ final class AppModel {
                                       presenter: presenter, mouse: deps.hoverMouse)
     }()
     @ObservationIgnored private lazy var mapImages = MapImageCache(loader: deps.gameTrackerImageLoader)
+    /// §87.2 Settings > General > Privacy > "Show the network owner in route tests" (off by default). Off: no DNS TXT
+    /// query is ever made.
+    var routeShowsASN: Bool {
+        didSet { deps.defaults.set(routeShowsASN, forKey: "routeShowsASN") }
+    }
     /// §49.3 Settings > General > Data > "Automatic backups" (on by default).
     var autoBackupEnabled: Bool {
         didSet { deps.defaults.set(autoBackupEnabled, forKey: DefaultsKey.autoBackupEnabled) }
@@ -346,6 +361,7 @@ final class AppModel {
     @ObservationIgnored private(set) var autoRefreshFailures = 0
     @ObservationIgnored private var lastWakeRefresh: Date?
     @ObservationIgnored private var wakeObserver: (any NSObjectProtocol)?
+    @ObservationIgnored private var sleepObserver: (any NSObjectProtocol)?
     private(set) var loginItemStatus: LoginItemStatus = .notRegistered
     /// Last launch-at-login error, shown under the switch.
     var loginItemError: LoginItemError?
@@ -581,6 +597,8 @@ final class AppModel {
         banCheckEnabled = dependencies.defaults.object(forKey: Self.banCheckDefaultsKey) as? Bool ?? true
         gameTrackerEnabled = GameTrackerSettings.isEnabled(dependencies.defaults)
         hoverPreviewsEnabled = dependencies.defaults.object(forKey: "hoverPreviewsEnabled") as? Bool ?? true
+        routeShowsASN = dependencies.defaults.object(forKey: "routeShowsASN") as? Bool ?? false
+        compareIDs = (dependencies.defaults.stringArray(forKey: "compareServerIDs") ?? []).compactMap(UUID.init(uuidString:))
         notificationsEnabled = dependencies.defaults.object(forKey: DefaultsKey.notificationsEnabled) as? Bool ?? true
         autoBackupEnabled = dependencies.defaults.object(forKey: DefaultsKey.autoBackupEnabled) as? Bool ?? true
         let defaults = dependencies.defaults
@@ -1944,7 +1962,7 @@ final class AppModel {
         let choices = servers.map { entry in
             MenuBarServerChoice(id: entry.id, label: entry.label, cid: menuBarCID(for: entry.id),
                                 canRecheck: canRecheckServer(entry.id), canDiagnose: canDiagnoseFromMenuBar(entry.id),
-                                diagnosis: menuBarDiagnoses[entry.id])
+                                diagnosis: menuBarDiagnoses[entry.id], qualityLine: qualityMenuLine(for: entry.id))
         }
         return MenuBarQuickMenu.items(enabled: menuBarEnabled, statusTitle: menuBarPresentation.title,
                                       lastChecked: lastChecked, servers: choices, selected: selectedServerID,
@@ -1994,6 +2012,407 @@ final class AppModel {
         // §71.2: the launch sync waits a little, so it never competes with the first refresh.
         scheduleSync(delay: SyncDebounce.launchDelay)
     }
+
+    // MARK: §86 connection quality test
+
+    /// What the details panel shows next to a quality test: a refusal, an interruption or a failed write.
+    enum QualityMessage: Equatable {
+        case cooldown(Int)
+        case tooManyRunning
+        case alreadyRunning
+        case unresolved
+        case cancelled
+        case interruptedBySleep
+        case writeFailed(String)
+
+        var text: String {
+            switch self {
+            case .cooldown(let seconds): return L10n.format(.qualityCooldown, String(seconds))
+            case .tooManyRunning: return L10n.text(.qualityBusy)
+            case .alreadyRunning: return L10n.text(.qualityAlreadyRunning)
+            case .unresolved: return L10n.text(.qualityUnresolved)
+            case .cancelled: return L10n.text(.qualityCancelled)
+            case .interruptedBySleep: return L10n.text(.qualityInterruptedSleep)
+            case .writeFailed(let reason): return L10n.format(.qualityWriteFailed, reason)
+            }
+        }
+    }
+
+    /// A running test: its length, the live A2S series (one slot per attempt) and how far it is.
+    struct QualityRun: Equatable {
+        var durationSeconds: Int
+        var a2sSeries: [QualityProbeResult?]
+        var elapsed: TimeInterval = 0
+        var fraction: Double { min(1, max(0, elapsed / Double(max(1, durationSeconds)))) }
+    }
+
+    private(set) var qualityRuns: [UUID: QualityRun] = [:]
+    /// The last finished test of this session (with the series of the chart) and the newest stored ones.
+    private(set) var qualityResults: [UUID: QualityTestResult] = [:]
+    private(set) var qualityRecords: [UUID: [QualityRecord]] = [:]
+    private(set) var qualityMessages: [UUID: QualityMessage] = [:]
+    @ObservationIgnored private var qualityGate = QualityTestGate()
+    @ObservationIgnored private var qualityTasks: [UUID: Task<Void, Never>] = [:]
+    @ObservationIgnored private var qualitySleepInterrupted: Set<UUID> = []
+
+    private var qualityService: QualityTestService {
+        QualityTestService(resolver: deps.resolver, gateway: deps.qualityGateway, kinds: deps.qualityKinds,
+                           interfaces: deps.interfaceReporter, runner: deps.qualityRunner)
+    }
+
+    private var qualityStore: QualityStore { QualityStore(fileURL: deps.paths.qualityFile) }
+
+    /// §86.6 "Start test": one test per server, a 60 s cooldown, at most four at once. `includeICMP == false` measures
+    /// the server only. Returns the task (`nil` when refused; the reason is in `qualityMessages`).
+    @discardableResult
+    func startQualityTest(for id: UUID, duration: Int = QualityTestRequest.defaultDuration,
+                          includeICMP: Bool = true, interval: TimeInterval = QualityTestRunner.interval) -> Task<Void, Never>? {
+        guard let entry = servers.first(where: { $0.id == id }) else { return nil }
+        let key = QualityTestGate.key(host: entry.host, port: entry.port)
+        if let denial = qualityGate.begin(key, now: deps.now()) {
+            switch denial {
+            case .alreadyRunning: qualityMessages[id] = .alreadyRunning
+            case .cooldown(let remaining): qualityMessages[id] = .cooldown(remaining)
+            case .tooManyRunning: qualityMessages[id] = .tooManyRunning
+            }
+            return nil
+        }
+        qualityMessages[id] = nil
+        let seconds = QualityTestRequest.durations.contains(duration) ? duration : QualityTestRequest.defaultDuration
+        qualityRuns[id] = QualityRun(durationSeconds: seconds,
+                                     a2sSeries: Array(repeating: nil, count: Int((Double(seconds) / interval).rounded())))
+        let service = qualityService
+        let task = Task { [weak self] in
+            let prepared = await service.prepare(host: entry.host, port: entry.port, durationSeconds: seconds,
+                                                 includeICMP: includeICMP, serverID: id, interval: interval)
+            guard let self else { return }
+            guard case .success(let request) = prepared else {
+                self.finishQuality(id, key: key, outcome: nil, unresolved: true)
+                return
+            }
+            let outcome = await service.run(request) { progress in
+                Task { @MainActor in self.noteQualityProgress(id, progress) }
+            }
+            self.finishQuality(id, key: key, outcome: outcome, unresolved: false)
+        }
+        qualityTasks[id] = task
+        return task
+    }
+
+    private func noteQualityProgress(_ id: UUID, _ progress: QualityProgress) {
+        guard var run = qualityRuns[id], progress.layer == .a2s, run.a2sSeries.indices.contains(progress.index) else { return }
+        run.a2sSeries[progress.index] = progress.result
+        run.elapsed = max(run.elapsed, progress.elapsed)
+        qualityRuns[id] = run
+    }
+
+    private func finishQuality(_ id: UUID, key: String, outcome: QualityTestOutcome?, unresolved: Bool) {
+        qualityRuns[id] = nil
+        qualityTasks[id] = nil
+        qualityGate.end(key, now: deps.now())
+        if unresolved {
+            qualityMessages[id] = .unresolved
+            return
+        }
+        guard case .completed(let result)? = outcome else {
+            qualityMessages[id] = qualitySleepInterrupted.remove(id) != nil ? .interruptedBySleep : .cancelled
+            return
+        }
+        qualitySleepInterrupted.remove(id)
+        qualityResults[id] = result
+        do {
+            try qualityStore.append(result.record, now: deps.now())
+        } catch {
+            qualityMessages[id] = .writeFailed(error.localizedDescription)   // never silent (§86.7)
+        }
+        loadQualityRecords(for: id)
+        let record = result.record
+        let line = HistoryEntry(ts: record.ts, kind: .qualityTest, serverID: id, host: "\(record.host):\(record.port)",
+                                new: record.verdict.rawValue,
+                                note: "loss \(QualityRecord.format(record.layers.a2s.lossPct))%, jitter "
+                                    + (record.layers.a2s.jitter.map { "\(QualityRecord.format($0)) ms" } ?? "n/a")
+                                    + ", p95 " + (record.layers.a2s.p95.map { "\(QualityRecord.format($0)) ms" } ?? "n/a")
+                                    + " (\(record.durationSec) s)")
+        recordHistory { recorder in
+            await recorder.record(line)
+            return []
+        }
+    }
+
+    /// §86.6 "Copy": the result text (verdict, layers, sentence) to the clipboard.
+    @discardableResult
+    func copyQualityResult(_ record: QualityRecord, for id: UUID) -> Bool {
+        let label = servers.first(where: { $0.id == id })?.label ?? "\(record.host):\(record.port)"
+        let text = QualityReportText.text(record, serverLabel: label, gatewayState: qualityResults[id]?.gatewayState)
+        guard deps.pasteboard.write(text) else {
+            logError(.clipboard, "qualityResult: pasteboardWriteFailed")
+            return false
+        }
+        return true
+    }
+
+    /// §86.6 "Cancel": ends the test, closes its sockets and starts the cooldown.
+    func cancelQualityTest(for id: UUID) {
+        qualityTasks[id]?.cancel()
+    }
+
+    /// ⌘T: starts the test, or cancels a running one.
+    func toggleQualityTest(for id: UUID, duration: Int = QualityTestRequest.defaultDuration) {
+        if qualityRuns[id] != nil { cancelQualityTest(for: id) } else { startQualityTest(for: id, duration: duration) }
+    }
+
+    /// §86.3 the Mac goes to sleep: every running test ends ("the Mac went to sleep, the test was interrupted").
+    func systemWillSleep() {
+        for id in qualityTasks.keys {
+            qualitySleepInterrupted.insert(id)
+            qualityTasks[id]?.cancel()
+        }
+        for task in routeTasks.values { task.cancel() }
+    }
+
+    /// The newest stored results of a server (the last five are listed).
+    func loadQualityRecords(for id: UUID) {
+        guard let entry = servers.first(where: { $0.id == id }) else { return }
+        qualityRecords[id] = qualityStore.recent(serverID: id, host: entry.host, port: entry.port, limit: 5)
+    }
+
+    /// The menu bar line: `Quality test: Good · 0% loss · 4 ms jitter` of the newest result; `nil` while the server was
+    /// never tested (no line).
+    func qualityMenuLine(for id: UUID) -> String? {
+        if qualityRuns[id] != nil { return L10n.format(.qualityMenuLine, L10n.text(.qualityStart)) }
+        guard let record = qualityResults[id]?.record ?? qualityRecords[id]?.first else { return nil }
+        return L10n.format(.qualityMenuLine, record.summary)
+    }
+
+    /// "Test Connection Quality" (App Intent): a short test of the server; its record, or the reason it did not run.
+    func qualityTestForIntent(_ id: UUID, duration: Int = 15) async -> Result<QualityRecord, IntentFailure> {
+        guard servers.contains(where: { $0.id == id }) else { return .failure(.serverNotFound(id.uuidString)) }
+        let before = qualityResults[id]?.record.ts
+        guard let task = startQualityTest(for: id, duration: duration) else { return .failure(.noNetwork) }
+        await task.value
+        guard let record = qualityResults[id]?.record, record.ts != before else { return .failure(.noNetwork) }
+        return .success(record)
+    }
+
+    // MARK: §87 route test
+
+    enum RouteMessage: Equatable {
+        case alreadyRunning
+        case unresolved
+        case failed
+        case cancelled
+        case writeFailed(String)
+
+        var text: String {
+            switch self {
+            case .alreadyRunning: return L10n.text(.qualityAlreadyRunning)
+            case .unresolved: return L10n.text(.qualityUnresolved)
+            case .failed: return L10n.text(.routeFailed)
+            case .cancelled: return L10n.text(.qualityCancelled)
+            case .writeFailed(let reason): return L10n.format(.qualityWriteFailed, reason)
+            }
+        }
+    }
+
+    private(set) var routeRuns: [UUID: (round: Int, total: Int)] = [:]
+    private(set) var routeResults: [UUID: RouteTestResult] = [:]
+    private(set) var routeMessages: [UUID: RouteMessage] = [:]
+    @ObservationIgnored private var routeTasks: [UUID: Task<Void, Never>] = [:]
+
+    private var routeStore: RouteStore { RouteStore(fileURL: deps.paths.routesFile) }
+
+    /// §87.5 "Route test": one at a time per server; `rounds` 1…5. Returns the task (`nil` when refused).
+    @discardableResult
+    func startRouteTest(for id: UUID, rounds: Int = RouteTestRequest.defaultRounds) -> Task<Void, Never>? {
+        guard let entry = servers.first(where: { $0.id == id }) else { return nil }
+        guard routeRuns[id] == nil else {
+            routeMessages[id] = .alreadyRunning
+            return nil
+        }
+        routeMessages[id] = nil
+        let total = min(max(rounds, 1), 5)
+        routeRuns[id] = (0, total)
+        let runner = deps.routeRunner
+        let resolver = deps.resolver
+        let showASN = routeShowsASN
+        let task = Task { [weak self] in
+            let address = await ServerAddressResolution.resolve(host: entry.host, resolver: resolver)
+            guard let self else { return }
+            guard let address else {
+                self.finishRoute(id, outcome: nil, unresolved: true)
+                return
+            }
+            let request = RouteTestRequest(host: entry.host, address: address, rounds: total, showASN: showASN, serverID: id)
+            let outcome = await runner.run(request) { round in
+                Task { @MainActor in self.routeRuns[id] = self.routeRuns[id].map { (round, $0.total) } }
+            }
+            self.finishRoute(id, outcome: outcome, unresolved: false)
+        }
+        routeTasks[id] = task
+        return task
+    }
+
+    private func finishRoute(_ id: UUID, outcome: RouteTestOutcome?, unresolved: Bool) {
+        routeRuns[id] = nil
+        routeTasks[id] = nil
+        if unresolved {
+            routeMessages[id] = .unresolved
+            return
+        }
+        switch outcome {
+        case .completed(let result)?:
+            routeResults[id] = result
+            let host = servers.first(where: { $0.id == id }).map { "\($0.host):\($0.port)" } ?? result.record.target
+            do {
+                try routeStore.append(result.record, now: deps.now())
+            } catch {
+                routeMessages[id] = .writeFailed(error.localizedDescription)       // never silent
+            }
+            let line = HistoryEntry(ts: result.record.ts, kind: .routeTest, serverID: id, host: host,
+                                    new: result.record.verdict.rawValue,
+                                    note: "\(result.record.hops.count) hops, \(result.completedRounds) rounds")
+            recordHistory { recorder in
+                await recorder.record(line)
+                return []
+            }
+        case .cancelled?:
+            routeMessages[id] = .cancelled
+        case .failed?, nil:
+            routeMessages[id] = .failed
+        }
+    }
+
+    func cancelRouteTest(for id: UUID) { routeTasks[id]?.cancel() }
+
+    /// The newest stored route of a server, for the sheet when nothing ran in this session.
+    func storedRoute(for id: UUID) -> RouteRecord? {
+        guard let entry = servers.first(where: { $0.id == id }) else { return nil }
+        return routeStore.latest(serverID: id, target: entry.host)
+    }
+
+    /// §87.5 "Copy": the report text; the first two stops and all private addresses are masked unless `full`.
+    @discardableResult
+    func copyRouteResult(_ result: RouteTestResult, for id: UUID, showFullAddresses: Bool) -> Bool {
+        let label = servers.first(where: { $0.id == id })?.label ?? result.record.target
+        let text = RouteReportText.text(result, serverLabel: label, maskAddresses: !showFullAddresses)
+        guard deps.pasteboard.write(text) else {
+            logError(.clipboard, "routeResult: pasteboardWriteFailed")
+            return false
+        }
+        return true
+    }
+
+    // MARK: §88 server comparison
+
+    /// The rows ⌘-clicked in the server list (2–4 are compared; the order is the order of selection).
+    private(set) var compareSelection: [UUID] = []
+    /// The servers of the last comparison; the window shows them again when it is reopened (§88.2).
+    private(set) var compareIDs: [UUID]
+    var compareMode: CompareMode = .history
+    var compareRange: CompareRange = .day
+    /// Live results older than this belong to an earlier measurement.
+    private(set) var compareLiveStart: Date?
+
+    static let compareLimits = 2...4
+
+    private var existingCompareSelection: [UUID] { compareSelection.filter { id in servers.contains { $0.id == id } } }
+
+    /// §88.2 "Compare" is enabled for 2–4 selected rows; otherwise it is disabled with the hint "Select 2–4 servers".
+    var canCompare: Bool { Self.compareLimits.contains(existingCompareSelection.count) }
+    var compareSelectionCount: Int { existingCompareSelection.count }
+
+    func isInCompareSelection(_ id: UUID) -> Bool { compareSelection.contains(id) }
+
+    func toggleCompareSelection(_ id: UUID) {
+        if let index = compareSelection.firstIndex(of: id) { compareSelection.remove(at: index) } else { compareSelection.append(id) }
+    }
+
+    func clearCompareSelection() { compareSelection = [] }
+
+    /// Remembers the selection as the comparison (the caller opens the window). `false` when not 2–4 rows.
+    @discardableResult
+    func beginComparison() -> Bool {
+        guard canCompare else { return false }
+        compareIDs = existingCompareSelection
+        deps.defaults.set(compareIDs.map(\.uuidString), forKey: "compareServerIDs")
+        compareMode = .history
+        return true
+    }
+
+    /// The servers of the comparison with names that never carry an address (§88.6) and the §88.5 exclusions.
+    func comparisonInputs(history: [HistoryEntry]) -> [CompareServerInput] {
+        compareIDs.compactMap { id -> (Int, ServerEntry)? in
+            servers.firstIndex { $0.id == id }.map { ($0, servers[$0]) }
+        }.enumerated().map { offset, pair in
+            let entry = pair.1
+            let diagnosis = history.filter { $0.kind == .diagnose && $0.serverID == entry.id }.max { $0.ts < $1.ts }
+                .flatMap { DiagnosisVerdict(rawValue: $0.new ?? "") }
+            let state = ComparisonMath.exclusionState(banStatus: rowStatus(entry.id)?.ban?.status, lastDiagnosis: diagnosis)
+            return CompareServerInput(id: entry.id, name: CompareNaming.displayName(label: entry.label, host: entry.host, index: offset),
+                                      banned: state.banned, unreachable: state.unreachable)
+        }
+    }
+
+    /// The comparison for the window: stores are read off the main thread.
+    func loadComparison() async -> ComparisonResult {
+        let metrics = await loadMetrics()
+        let store = qualityStore
+        let quality = await Task.detached { store.load() }.value
+        let history = await loadHistory()
+        let inputs = comparisonInputs(history: history)
+        let now = deps.now()
+        switch compareMode {
+        case .history:
+            return ComparisonMath.history(servers: inputs, metrics: metrics, quality: quality, range: compareRange, now: now)
+        case .live:
+            var series: [UUID: [ComparePoint]] = [:]
+            for id in compareLiveRecords.keys {
+                series[id] = (qualityResults[id]?.a2sSeries ?? []).enumerated().compactMap { index, probe in
+                    if case .reply(let rtt) = probe { return ComparePoint(time: Double(index), ping: rtt) }
+                    return nil
+                }
+            }
+            return ComparisonMath.live(servers: inputs, records: compareLiveRecords, series: series, metrics: metrics,
+                                       range: compareRange, now: now)
+        }
+    }
+
+    /// The newest live record of each compared server of this measurement (A2S only: no ICMP layers).
+    var compareLiveRecords: [UUID: QualityRecord] {
+        guard let start = compareLiveStart else { return [:] }
+        var result: [UUID: QualityRecord] = [:]
+        for id in compareIDs {
+            if let record = qualityResults[id]?.record, record.ts >= start, record.layers.icmp == nil { result[id] = record }
+        }
+        return result
+    }
+
+    var isLiveComparing: Bool { compareIDs.contains { qualityRuns[$0] != nil } }
+
+    /// Seconds left of the longest running live measurement.
+    var compareLiveSecondsLeft: Int? {
+        let runs = compareIDs.compactMap { qualityRuns[$0] }
+        guard let longest = runs.map({ Double($0.durationSeconds) - $0.elapsed }).max() else { return nil }
+        return max(0, Int(longest.rounded(.up)))
+    }
+
+    /// §88.3 "Measure live (30 s)": an A2S quality test of every compared server at once (no ICMP, 1 probe per second per
+    /// server, at most four streams). The §86 rules apply: one test per server, a cooldown, four tests at once in all.
+    @discardableResult
+    func startLiveComparison() -> [Task<Void, Never>] {
+        guard !isLiveComparing else { return [] }
+        compareMode = .live
+        compareLiveStart = deps.now()
+        return compareIDs.prefix(Self.compareLimits.upperBound).compactMap {
+            startQualityTest(for: $0, duration: 30, includeICMP: false, interval: 1.0)
+        }
+    }
+
+    func cancelLiveComparison() {
+        for id in compareIDs { cancelQualityTest(for: id) }
+    }
+
+    func qualityMessageText(for id: UUID) -> String? { qualityMessages[id]?.text }
 
     // MARK: §82 automatic refresh
 
@@ -2087,6 +2506,11 @@ final class AppModel {
         wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.systemDidWake() }
+        }
+        // §86.3 a Mac that goes to sleep ends a running quality test.
+        sleepObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.systemWillSleep() }
         }
     }
 

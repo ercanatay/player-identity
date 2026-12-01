@@ -26,6 +26,9 @@ struct PlayerIdentityApp: App {
                 Button(L10n.text(.actionRefresh)) { appDelegate.model.refreshLight() }
                     .keyboardShortcut("r", modifiers: .command)
             }
+            CommandGroup(after: .toolbar) {
+                CompareServersMenuItem(model: appDelegate.model)
+            }
             CommandGroup(replacing: .saveItem) {
                 Button(L10n.text(.actionSave)) { appDelegate.model.save() }
                     .keyboardShortcut("s", modifiers: .command)
@@ -63,6 +66,15 @@ struct PlayerIdentityApp: App {
         }
         .defaultSize(width: 980, height: 620)
         .keyboardShortcut("b", modifiers: .command)
+        .windowToolbarStyle(.unified(showsTitle: false))
+
+        // §88 server comparison (⌘⌥C in the main window opens it with the selected 2–4 servers).
+        Window(L10n.text(.compareTitle), id: ServerCompareWindow.id) {
+            ServerCompareWindow(model: appDelegate.model)
+                .id(appDelegate.model.appLanguage)
+                .appLayoutDirection(appDelegate.model.appLanguage)
+        }
+        .defaultSize(width: 900, height: 720)
         .windowToolbarStyle(.unified(showsTitle: false))
 
         Settings {

@@ -242,3 +242,28 @@ struct PlayerIdentityShortcuts: AppShortcutsProvider {
                     shortTitle: LocalizedStringResource("intent.short.copyReport"), systemImageName: "doc.on.clipboard")
     }
 }
+
+/// §86.8 "Test Connection Quality": a short (15 s) quality test of the server in the running app; answers with the
+/// summary (`Good · 0% loss · 4 ms jitter`). The result goes to `quality.jsonl` and the history like a test started in
+/// the details.
+struct TestConnectionQualityIntent: AppIntent {
+    static let title = LocalizedStringResource("intent.quality.title")
+
+    @Parameter(title: LocalizedStringResource("intent.parameter.server"))
+    var server: ServerEntity
+
+    @Dependency private var model: AppModel
+
+    init() {}
+
+    @MainActor
+    func perform() async throws -> some IntentResult & ReturnsValue<String> & ProvidesDialog {
+        switch await model.qualityTestForIntent(server.id) {
+        case .success(let record):
+            return .result(value: record.verdict.rawValue,
+                           dialog: IntentDialog(stringLiteral: L10n.format(.intentQualityDialog, server.label, record.summary)))
+        case .failure(let failure):
+            throw IntentError(failure: failure)
+        }
+    }
+}

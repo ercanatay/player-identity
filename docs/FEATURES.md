@@ -768,6 +768,51 @@ IP addresses are masked and the user's home folder path is replaced in every fil
 ### Persistent error log
 `errors.json` (next to the record) keeps the **last 50** app errors (time, area, message), areas `update`, `backup`, `metrics`, `watch`, `login`. It is written **atomically**, held as a 50-entry ring buffer, loaded at launch, and **created as an empty array** when missing, so diagnostics always contain the file; a damaged file is ignored. Recording an error **never shows anything new to the user** — it exists for diagnostics only; a failed write is reflected in `errorLogStatus`. The CLI's package contains an empty `errors.json`.
 
+## Connection quality and route test (2.31)
+**Connection quality** (server details) measures **three layers**, each at **2 probes per second** for 15, 30 (default) or 60 seconds, with a 1000 ms timeout; a reply after the timeout is counted as lost and shown as *late*.
+
+| Layer | Method | What it tells |
+|---|---|---|
+| **Local network** | ICMP echo to the default gateway (`SOCK_DGRAM`/`IPPROTO_ICMP`, no root) | Wi-Fi / modem problems; on a VPN the row says "VPN tunnel — local network not measured" |
+| **Path** | ICMP echo to the server IP | The internet path; "no reply — common, not a problem" when the server blocks ICMP |
+| **Server** | A2S_INFO, one temporary UDP socket per attempt; the `0x41` challenge answer is the reply and is never answered | The game server itself |
+
+Per layer: sent, received, late, loss %, min / average / median / p95 / max, **jitter** (mean absolute difference of consecutive successful RTTs; needs ten successes), spike count (RTT above twice the median and above median + 50 ms).
+
+| Rating | Server layer |
+|---|---|
+| **Good** | loss < 1 %, jitter < 10 ms, p95 < 100 ms |
+| **Fair** | loss < 5 %, jitter < 25 ms, p95 < 180 ms |
+| **Poor** | anything else |
+| **Could not be measured** | the server never answered |
+
+One diagnosis sentence, the first rule that fits: gateway loss ≥ 2 % or jitter ≥ 15 ms → local network (cable / closer to the router on Wi-Fi); else ICMP loss ≥ 2 % → internet path; else A2S loss ≥ 2 % → the server; ICMP blocked and A2S clean → no sentence; everything clean → "clean".
+
+Rules: one test per server at a time and a 60 s cooldown; at most four tests at once; a test ends when the Mac goes to sleep or you cancel it. The details show a live chart (lost attempts as red lines, VoiceOver summary), the result card, **Copy** and the last five tests; the menu bar server submenu shows one summary line; **⌘T** starts or cancels. Results: `quality.jsonl` (50 per server, 90 days; a write error is shown) and a `Quality test` history event. CLI: `playeridentityctl quality <host[:port]> [--duration 15|30|60] [--no-icmp] [--json]` (exit 0 good, 10 fair, 11 poor, 3 not measurable). App Intent: *Test Connection Quality*. No URL scheme starts a test.
+
+**Route test** runs `/usr/sbin/traceroute -n -q 3 -w 1 -m 30 <ip>` (`traceroute6` for IPv6) with `LC_ALL=C`, for **1–5 rounds** (default 3), one process per round, **120 s** in all (a cut-off result says "time limit"). A silent `*` is no answer.
+
+| Stop | Meaning |
+|---|---|
+| 1st | local gateway |
+| 10/8, 172.16/12, 192.168/16 | local network |
+| 100.64/10 | carrier (CGNAT) |
+| gray | loss on that stop only — the router ignores queries (rate limit), traffic passes |
+| red | loss ≥ 5 % from this stop to the target: "Loss starts at stop N…" |
+| orange | median up ≥ 40 ms over the previous stop and kept to the end |
+
+A silent target is normal for game servers ("if the earlier stops are fine, it is not a problem"). An issue at stop 1–2 adds "your local network or modem". **Settings → General → Privacy → Show the network owner in route tests** (off by default) asks Team Cymru DNS (`origin.asn.cymru.com`) for each public stop. **Copy** masks the first two stops and every private address ("local network") unless **Show full addresses** is ticked for that copy. Results: `routes.jsonl` (20 per server, 90 days) and a `Route test` history event. CLI: `playeridentityctl route <host[:port]> [--rounds 1..5] [--asn] [--json]` (exit 0 no problem, 12 persistent loss or delay jump, 3 traceroute could not be run). Both files are part of the full backup and are not synced.
+
+## Server comparison (2.31)
+⌘-click **2–4** rows in the server list (or *Add to Comparison* in the row menu), then **Compare** (toolbar, row menu, **⌥⌘C**); with 1 or more than 4 rows it is disabled (*Select 2–4 servers*). The window is separate and remembers the last selection.
+
+| Mode | Source | Values |
+|---|---|---|
+| **History** (default; 24 h / 7 d) | `metrics.jsonl` + `quality.jsonl` | median ping, p95 ping, online ratio, average players, busiest hour, last quality badge + date; **fewer than 10 samples → "Not enough data"** |
+| **Live** (*Measure live, 30 s*) | A2S quality test, no ICMP, **1 probe per second** per server, four streams at most, §86 rules (one test per server, 60 s cooldown) | the §86.4 values; also stored in `quality.jsonl` |
+
+Pictures: overlaid ping-over-time lines, loss % bars, and a **7-day busy-hours heat map** (hour × server, average players; a server with fewer than 50 samples is gray). **Recommendation:** score = p95 ping + 20 × loss % + (online < 95 % ? 50 : 0); the lowest is recommended; a **banned** server (ban check, or the newest diagnosis `banned` / `rangeBanned`) or an **unreachable** one is never recommended and says so; scores within ±5 → *No clear difference.* A loss that was never measured adds nothing and shows "—". **Export PNG** (a picture of the content) and **CSV**; names never carry an address (a label that is or contains an IP or the host becomes *Server N*).
+
 ## Accessibility and keyboard
 | Key | Where | Action |
 |---|---|---|
@@ -831,6 +876,8 @@ Game data is read from `~/Library/Application Support/Xash3D FWGS/<gamedir>` and
 | Ban checks and server info | The servers you configured, **UDP** |
 | Update check and download | `https://api.github.com/repos/ercanatay/player-identity/releases` and the release assets |
 | Host names | System DNS resolver |
+| Connection quality (2.31) | The server and your default gateway: **ICMP echo** and UDP A2S_INFO, only when you start a test |
+| Route test (2.31) | `/usr/sbin/traceroute` process, only when you start it; optional Team Cymru DNS TXT (`origin.asn.cymru.com`) when "Show the network owner" is on (off by default) |
 
 There is **no telemetry**. Notes, history and the record are never uploaded. The ban-list URL and the server page are opened in your browser only when you click.
 

@@ -28,6 +28,10 @@ enum HistoryKind: String, Codable, Sendable, CaseIterable {
     /// §64: a connection diagnosis ran (`new` = verdict, `old` = probe verdict if the engine log overrode it,
     /// `note` = step results, `host` = `host:port`).
     case diagnose
+    /// §86: a connection quality test finished (`new` = verdict, `note` = loss / jitter / p95 summary, `host` = `host:port`).
+    case qualityTest
+    /// §87: a route test finished (`new` = verdict, `host` = target).
+    case routeTest
 }
 
 /// One line of `history.jsonl`: `{ts, kind, serverID?, host?, old?, new?, note?, profileID?, profileName?, durationMs?}`.
@@ -200,7 +204,7 @@ struct HistoryState: Sendable, Equatable {
         case .banLifted: if let id = entry.serverID { bans[id] = nil }
         case .appUpdateAvailable: updateVersion = entry.new
         case .apply, .fixAttempt, .appeal, .note, .watchBanAppeared, .watchBanLifted, .watchOffline, .watchOnline,
-             .watchMapChanged, .configOverrideRemoved, .diagnose: break
+             .watchMapChanged, .configOverrideRemoved, .diagnose, .qualityTest, .routeTest: break
         }
     }
 }

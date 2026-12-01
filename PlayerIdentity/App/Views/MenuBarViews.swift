@@ -114,6 +114,8 @@ extension MenuBarMenu {
                 .disabled(!enabled)
         case .diagnosisLine(let line):
             Text(line)
+        case .qualityLine(let line):
+            Text(line)
         }
     }
 }
@@ -125,6 +127,7 @@ enum MenuBarText {
         case .recheck(let enabled): return (L10n.text(.actionRecheck), enabled)
         case .diagnose(let enabled): return (L10n.text(.menuBarDiagnose), enabled)
         case .diagnosisLine(let line): return (line, false)
+        case .qualityLine(let line): return (line, false)
         }
     }
 

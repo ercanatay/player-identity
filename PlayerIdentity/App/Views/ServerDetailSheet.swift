@@ -93,6 +93,8 @@ struct ServerDetailSheet: View {
                     Divider()
                     GameTrackerSection(model: model, serverID: serverID)
                     Divider()
+                    QualityTestSection(model: model, serverID: serverID)
+                    Divider()
                     RconConsoleSection(model: model, serverID: serverID)
                     Divider()
                     watchSection

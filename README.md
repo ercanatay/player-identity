@@ -58,6 +58,10 @@ folder (`profile.json`, history, metrics, updates).
 
 ---
 
+## What's new in v2.31.0
+
+- **Connection quality test and route test**: see [Connection quality and route test](#connection-quality-and-route-test-231). Loss, jitter and delay on the local network, the path and the server in one 30-second test, and a `traceroute` page that says where the problem starts without crying wolf about rate-limited routers.
+
 ## What's new in v2.27.2
 
 - **Broker loads its library from its own folder**: `libsteam_api.dylib` is looked up next to the broker binary, not in the working directory (the app also starts the broker with that folder as working directory). A missing library gives an error with the full path that was searched. The broker accepts a `<host>:<port>` argument as well as `--port N`.
@@ -143,6 +147,9 @@ Earlier releases are listed in [`CHANGELOG.md`](CHANGELOG.md).
 | **i18n** | 26 languages, switchable at runtime (System + 26 native names) |
 | **Automation** | `playeridentityctl` CLI, `playeridentity://` URL scheme and five Shortcuts/Siri actions |
 | **Diagnosis** | Step-by-step probe with engine-log evidence, a 7/30-day verdict trend, menu bar runs and a shareable masked report |
+| **Connection quality** | 15/30/60 s test of loss, jitter and delay on three layers (gateway ICMP, server-IP ICMP, A2S_INFO) with a rating and one diagnosis sentence (2.31) |
+| **Server comparison** | 2–4 servers side by side (history 24 h / 7 d or live 30 s): median/p95 ping, online ratio, players, busiest hour, quality badge, overlaid ping lines, loss bars, busy-hours heat map, a recommendation, PNG/CSV export without addresses (2.31) |
+| **Route test** | `traceroute` rounds with per-stop loss/median, rate-limited stops shown gray, persistent loss or delay jumps found, optional network owner (2.31) |
 | **Diagnostics** | Redacted support bundle (ZIP) |
 | **Browser** | Find public servers from the master list with filters, then add or diagnose them |
 | **Sync** | Optional sync folder with last-writer-wins merge; no secrets written |
@@ -558,6 +565,13 @@ The main window can be used without a mouse:
 - Covered by tests: the key map and selection model, label coverage of every chip / switch / ban status /
   appeal status / notification option in both languages, contrast ratios of the tokens, minimum targets and a
   real ⌘F key event focusing the search field.
+
+### Connection quality and route test (2.31)
+Server details → **Connection quality** answers "is the lag mine or the server's?" with a distribution instead of an average. It measures **three layers** at 2 probes per second each (15, 30 or 60 s; default 30): the **local network** (ICMP echo to the default gateway), the **path** (ICMP echo to the server IP; a server that blocks ICMP shows "no reply — common, not a problem") and the **server** (A2S_INFO, each attempt on its own temporary UDP socket; the `0x41` challenge answer counts as the reply and is not answered). A reply after the 1000 ms timeout is counted as lost and shown as "late". ICMP needs no extra permission.
+
+You get sent/received/late/loss %, min/average/median/p95/max, **jitter** (mean difference of consecutive successful round trips; "could not be measured" under 10 samples) and spikes; a rating **Good / Fair / Poor / Could not be measured** from the server layer; and **one** diagnosis sentence (local network, internet path, server, or clean — the first rule that fits). On a VPN the gateway row says "VPN tunnel — local network not measured". One test per server at a time, a 60 s cooldown, at most four tests at once, and a test ends when the Mac sleeps. Results go to `quality.jsonl` (50 per server / 90 days); write errors are shown. `playeridentityctl quality <host[:port]> [--duration 15|30|60] [--no-icmp] [--json]` exits 0 good, 10 fair, 11 poor, 3 not measurable.
+
+The **Route test** (button on the quality card and in the details) runs `/usr/sbin/traceroute -n -q 3 -w 1 -m 30` (IPv6: `traceroute6`) for 1–5 rounds (default 3, at most 120 s in all; a cut-off result says so). It marks a stop **gray** when only that stop ignores queries (ICMP rate limit — traffic passes), **red** where loss starts and continues to the target, **orange** where the delay jumps and stays, and treats a silent target as normal for game servers. The first stop is the gateway, RFC 1918 stops are "local network", `100.64/10` is "carrier (CGNAT)". Optional, off by default (Settings → General → Privacy): the network owner of public stops via Team Cymru DNS. Copy masks the first two stops and every private address unless you tick "Show full addresses". `playeridentityctl route <host[:port]> [--rounds 1..5] [--asn] [--json]` exits 0 no problem, 12 persistent loss or delay jump, 3 traceroute could not be run. Results go to `routes.jsonl` (20 per server / 90 days). Both files are in the full backup, not in the sync folder.
 
 ### Diagnostics
 

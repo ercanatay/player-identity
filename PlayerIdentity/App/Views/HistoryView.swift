@@ -299,6 +299,8 @@ enum HistoryKindStyle {
         case .watchMapChanged: return "map"
         case .configOverrideRemoved: return "doc.badge.gearshape"
         case .diagnose: return "stethoscope"
+        case .qualityTest: return "waveform.path.ecg"
+        case .routeTest: return "point.topleft.down.to.point.bottomright.curvepath"
         }
     }
 
@@ -313,6 +315,15 @@ enum HistoryKindStyle {
         case .nameChanged, .modelChanged, .note, .watchMapChanged: return .neutral
         case .diagnose:
             return DiagnosisVerdict(rawValue: entry.new ?? "").map { ChipTone($0.level) } ?? .neutral
+        case .qualityTest:
+            switch QualityVerdict(rawValue: entry.new ?? "") {
+            case .good?: return .green
+            case .fair?: return .orange
+            case .poor?: return .red
+            case .unmeasurable?, nil: return .neutral
+            }
+        case .routeTest:
+            return RouteVerdict(rawValue: entry.new ?? "") == .ok ? .green : .orange
         }
     }
 }

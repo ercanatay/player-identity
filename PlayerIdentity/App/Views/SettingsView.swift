@@ -32,6 +32,7 @@ struct GeneralSettingsView: View {
         SettingsPage {
             banChecks
             serverList
+            privacy
             NotificationSettingsSection(model: model)
             language
             app
@@ -65,6 +66,14 @@ struct GeneralSettingsView: View {
             SettingsDivider()
             SettingsSwitchRow(title: L10n.text(.settingsCountryLookup), caption: L10n.text(.settingsCountryLookupCaption),
                               isOn: $model.gameTrackerEnabled, identifier: "settingsGameTracker")
+        }
+    }
+
+    /// §87.2 Settings > General > Privacy: the network owner (ASN) of route test stops; off by default.
+    private var privacy: some View {
+        SettingsSection(title: L10n.text(.settingsPrivacy)) {
+            SettingsSwitchRow(title: L10n.text(.settingsRouteASN), caption: L10n.text(.settingsRouteASNCaption),
+                              isOn: $model.routeShowsASN, identifier: "settingsRouteASN")
         }
     }
 

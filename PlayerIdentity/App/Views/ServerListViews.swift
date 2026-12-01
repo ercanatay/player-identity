@@ -67,6 +67,11 @@ struct ServerRowActions {
     var toggleFavorite: () -> Void = {}
     /// §42 🔔 watch switch.
     var toggleWatch: () -> Void = {}
+    /// §88.2 ⌘-click / row menu: adds or removes the row from the 2–4 servers to compare.
+    var toggleCompare: () -> Void = {}
+    var inCompare = false
+    var canCompareNow = false
+    var openCompare: () -> Void = {}
     /// §31 ▲/▼; `nil` = the row cannot move in that direction.
     var moveUp: (() -> Void)?
     var moveDown: (() -> Void)?
@@ -155,6 +160,7 @@ struct ServersCard: View {
     /// §55 keyboard: ⌘F focuses the search field; the table takes ↑/↓ (selection), Return (details) and Esc.
     @FocusState private var focus: ServerListFocus?
     @State private var selection: UUID?
+    @Environment(\.openWindow) private var openWindow
 
     init(model: AppModel, presenter: MainWindowPresenter, previewFocus: ServerListFocus? = nil,
          previewSelection: UUID? = nil) {
@@ -409,6 +415,15 @@ struct ServersCard: View {
 
     @ViewBuilder
     private var notices: some View {
+        if model.compareSelectionCount > 0 {
+            NoticeBox(symbol: "chart.bar.xaxis", symbolColor: Palette.accentText,
+                      text: model.canCompare ? L10n.format(.compareSelectedCount, String(model.compareSelectionCount))
+                                              : "\(L10n.format(.compareSelectedCount, String(model.compareSelectionCount))) — \(L10n.text(.compareHintSelect))",
+                      textColor: Palette.text2, background: Palette.inset, border: Palette.border) {
+                Button(L10n.text(.compareClear)) { model.clearCompareSelection() }.controlSize(.small)
+            }
+            .accessibilityIdentifier("compareSelectionNotice")
+        }
         if !model.banCheckEnabled {
             NoticeBox(symbol: "shield.slash", symbolColor: Palette.text2, text: L10n.text(.serversChecksOff),
                       textColor: Palette.text2, background: Palette.inset, border: Palette.border) {
@@ -496,7 +511,7 @@ struct ServersCard: View {
                                       copied: copiedKey == entry.id.uuidString,
                                       followUpDue: model.isFollowUpDue(entry),
                                       showsInfo: showsInfo,
-                                      isSelected: selection == entry.id,
+                                      isSelected: selection == entry.id || model.isInCompareSelection(entry.id),
                                       actions: rowActions(entry))
                     }
                 }
@@ -576,6 +591,10 @@ struct ServersCard: View {
             steamBadge: model.steamBadge(for: entry),
             toggleFavorite: { model.setFavorite(!entry.favorite, for: id) },
             toggleWatch: { model.setWatch(!entry.watch, for: id) },
+            toggleCompare: { model.toggleCompareSelection(id) },
+            inCompare: model.isInCompareSelection(id),
+            canCompareNow: model.canCompare,
+            openCompare: { if model.beginComparison() { openWindow(id: ServerCompareWindow.id) } },
             moveUp: model.canMoveServer(id: id, .up) ? { model.moveServer(id: id, .up) } : nil,
             moveDown: model.canMoveServer(id: id, .down) ? { model.moveServer(id: id, .down) } : nil,
             details: { presenter.details(id) },
@@ -751,6 +770,8 @@ struct ServerRowView: View {
         .overlay(alignment: .bottom) { ThemedDivider() }
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
+        // §88.2 ⌘-click selects the row for the comparison (a plain click keeps opening the details).
+        .highPriorityGesture(TapGesture().modifiers(.command).onEnded { actions.toggleCompare() })
         .contextMenu { menuItems }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(entry.label)
@@ -1101,6 +1122,10 @@ struct ServerRowView: View {
         } else {
             Button(L10n.text(.serverDetailsMenu), action: actions.details)
         }
+        Button(L10n.text(actions.inCompare ? .compareRemove : .compareAdd), action: actions.toggleCompare)
+        Button(L10n.text(.compareMenu), action: actions.openCompare)
+            .disabled(!actions.canCompareNow)
+            .help(L10n.text(.compareHintSelect))
         Button(L10n.text(.serversCountryRefresh), action: actions.refreshCountry)
         Button(L10n.text(.shareCardCreate), action: actions.shareCard)
         Divider()

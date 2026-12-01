@@ -73,6 +73,8 @@ struct MenuBarServerChoice: Sendable, Equatable, Identifiable {
     var canDiagnose = true
     /// §65.2 menu bar diagnosis of this server: running, or the result line.
     var diagnosis: MenuBarDiagnosisState? = nil
+    /// §86.6 `Quality test: Good · 0% loss · 4 ms jitter` (one disabled line); `nil` = no line.
+    var qualityLine: String? = nil
 
     /// Submenu title: the label, plus `teşhis sürüyor…` while a diagnosis runs.
     var title: String {
@@ -88,6 +90,7 @@ struct MenuBarServerChoice: Sendable, Equatable, Identifiable {
             .diagnose(enabled: canDiagnose && diagnosis != .running),
         ]
         if let diagnosis { items.append(.diagnosisLine(MenuBarDiagnosisText.line(diagnosis))) }
+        if let qualityLine { items.append(.qualityLine(qualityLine)) }
         return items
     }
 }
@@ -99,6 +102,8 @@ enum MenuBarServerItem: Sendable, Equatable {
     case diagnose(enabled: Bool)
     /// `teşhis sürüyor…` or `CID ban · 1,2 sn`; always disabled (no action).
     case diagnosisLine(String)
+    /// §86.6 the quality test summary; always disabled (no action).
+    case qualityLine(String)
 }
 
 /// Items of the top of the menu bar menu (the Refresh/Settings/Show/Quit block follows them).
