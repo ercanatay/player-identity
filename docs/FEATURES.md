@@ -216,7 +216,7 @@ Surrounding whitespace, `http`/`https` and a trailing `/` are tolerated; a missi
 Edits live in memory until **Save**. New rows from imports, the URL scheme and the CLI-independent UI are marked **unsaved** ("Kaydedilmedi" in Turkish). Closing, restoring a backup or importing settings with unsaved changes prompts you; restore offers **Save first** (on by default).
 
 ## Ban checks
-![Ban matrix — light](screenshots/ban-matrix-light.png)
+![Ban matrix — dark](screenshots/ban-matrix-dark.png)
 
 For every server the app runs one UDP probe sequence per refresh and reuses the A2S_INFO reply for server details. **No spawn packet is ever sent**, so you never actually enter the game.
 
@@ -322,7 +322,7 @@ Names and models are validated before writing. **Name:** 1–31 characters (trim
 The dropdown merges model folder names from `<gamedir>/models/player/`, `<data root>/valve_downloads/models/player/` and `<data root>/<gamedir>_downloads/models/player/`, de-duplicated and sorted; the current value is always kept. Rows and the card show a thumbnail from the model's own BMP (case-insensitive extension) for both `valve` and `gearbox` models, with the file path as a tooltip, or a person icon when no preview exists. A note reminds you that **some servers force a model server-side**, so your choice may not be visible there.
 
 ## History
-![History — light](screenshots/history-light.png)
+![History — dark](screenshots/history-dark.png)
 
 `history.jsonl` is an append-only log of meaningful **transitions** (the same state is not written twice). The History window (⌘Y) lists newest first.
 

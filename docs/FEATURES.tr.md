@@ -218,7 +218,7 @@ Arama, etiket/host metniyle eşleşir; üç filtre butonu (*banlı*, *favoriler*
 Düzenlemeler **Kaydet**'e kadar bellekte yaşar. İçe aktarmalardan, URL şemasından ve CLI'dan bağımsız arayüzden gelen yeni satırlar **kaydedilmedi** ("Kaydedilmedi") olarak işaretlenir. Kaydedilmemiş değişikliklerle kapatmak, bir yedeği geri yüklemek veya ayarları içe aktarmak sizi uyarır; geri yükleme **Önce kaydet** seçeneğini sunar (varsayılan olarak açıktır).
 
 ## Ban kontrolleri
-![Ban matrix — light](screenshots/ban-matrix-light.png)
+![Ban matrix — dark](screenshots/ban-matrix-dark.png)
 
 Uygulama, her sunucu için yenileme başına bir UDP yoklama dizisi çalıştırır ve sunucu ayrıntıları için A2S_INFO yanıtını yeniden kullanır. **Asla hiçbir spawn paketi gönderilmez**, bu nedenle oyuna fiilen asla girmezsiniz.
 
@@ -324,7 +324,7 @@ Uygula ve Satırı kaldır işlemleri **Xash3D çalışırken reddedilir** (adı
 Açılır menü; `<gamedir>/models/player/`, `<data root>/valve_downloads/models/player/` ve `<data root>/<gamedir>_downloads/models/player/` klasörlerindeki model klasör adlarını birleştirir, yinelenenleri temizler ve sıralar; geçerli değer her zaman korunur. Satırlar ve kart, hem `valve` hem de `gearbox` modelleri için modelin kendi BMP dosyasından (büyük/küçük harfe duyarsız uzantı) alınan bir küçük resmi dosya yolu araç ipucunda olacak şekilde gösterir veya önizleme yoksa bir kişi simgesi görüntüler. Bir not, **bazı sunucuların sunucu tarafında bir modeli zorunlu kıldığını**, bu nedenle seçiminizin orada görünmeyebileceğini hatırlatır.
 
 ## Geçmiş
-![History — light](screenshots/history-light.png)
+![History — dark](screenshots/history-dark.png)
 
 `history.jsonl`, anlamlı **geçişlerin** yalnızca sonuna ekleme yapılan (append-only) bir günlüğüdür (aynı durum iki kez yazılmaz). Geçmiş penceresi (⌘Y) en yeniden eskiye doğru sıralar.
 
