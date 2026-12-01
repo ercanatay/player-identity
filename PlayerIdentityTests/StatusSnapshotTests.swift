@@ -1,5 +1,6 @@
 import XCTest
 @testable import PlayerIdentity
+import PlayerIdentityShared
 
 /// Records every write of the sync folder access (and can make them fail).
 final class RecordingSyncAccess: SyncFolderAccessing, @unchecked Sendable {

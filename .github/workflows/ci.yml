@@ -32,6 +32,9 @@ jobs:
       - name: Localization sources (§63)
         run: python3 tools/l10n_keys.py --check
 
+      - name: Companion localization sources (§95.6)
+        run: python3 tools/companion_l10n.py --check
+
       - name: Generate Xcode project
         run: xcodegen generate
 
@@ -39,6 +42,11 @@ jobs:
         run: |
           xcodebuild -project PlayerIdentity.xcodeproj -scheme PlayerIdentity \
             -destination 'platform=macOS' -derivedDataPath .build build
+
+      - name: Build the iPhone companion for the simulator (§95.7-5)
+        run: |
+          xcodebuild -project PlayerIdentity.xcodeproj -scheme PlayerIdentityCompanion \
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath .build-ios build
 
       - name: Spec sanitization gate
         run: chmod +x scripts/sync-spec.sh && scripts/sync-spec.sh --check

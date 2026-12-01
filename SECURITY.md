@@ -64,6 +64,8 @@ The app is read-only by default. Files it writes:
 
 Writes to game files are refused while the game is running; each one takes a snapshot and a `*.appbak` copy first and replaces the file atomically. The game's own `config.cfg.bak` is never touched.
 
+**iPhone companion (Companion 1.0):** it only *reads* `status-snapshot.json` from the folder you pick (a security-scoped bookmark) and never writes into that folder. It writes only its own preferences (the bookmark and the notification baseline) and a copy of the last snapshot in its own App Group container for the widget. It never checks a ban, never changes an identity and sends no telemetry.
+
 ## Network access
 
 | Purpose | Destination |
@@ -74,6 +76,7 @@ Writes to game files are refused while the game is running; each one takes a sna
 | Hostname resolution | System DNS resolver |
 | Owner mode (optional) | A2S_INFO (UDP) to the servers you marked "My server", about once a minute, only while the menu bar mode is on; the "is my own internet up" check uses `api.ipify.org` (HTTPS) and runs only when an outage is about to be announced |
 | Discord report (optional) | Only a webhook **you** saved for a server (`discord.com` family, HTTPS), only when you press Send; the URL lives in the Keychain only |
+| iPhone companion: Live Query | A2S_INFO (UDP) from the phone to the one server you opened, only when you press **Live Query** (one attempt, 3 s); the companion makes no HTTP request at all |
 
 The app sends no telemetry and does not upload your record, notes or history anywhere.
 

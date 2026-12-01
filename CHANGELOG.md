@@ -5,6 +5,21 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.0.0] - 2026-12-01
+
+### Added
+- **iPhone companion 1.0** (spec §95, `PlayerIdentityCompanion`, iOS 18+, bundle `tr.ercanatay.playeridentity.companion`) — a **read-only** view of the Mac's `status-snapshot.json`: pick the Mac's sync folder in iCloud Drive with the document picker (a security-scoped bookmark is kept; without a snapshot in the folder the setup explains how to put the Mac's sync folder into iCloud Drive). **Servers** (label, the Mac's last decision badge, "On the Mac 12 min ago", players / map, pull to refresh), **Details** (last decision, CID with Copy, last quality result, the Mac's summary, **Live Query**: a phone-side A2S_INFO with players / map / ping *measured from this phone*), **Waits** (read only), **Owner** (owner servers and their last outages) and a **freshness strip** when `writtenAt` is over an hour old ("Last data from the Mac 3 hr. ago — the Mac may be off or asleep.").
+- **Background notifications** (spec §95.5): `BGAppRefreshTask` re-reads the snapshot and posts local notifications for a ban decision change (banned ↔ no block), an owner outage starting / ending and a wait whose slot opened — with the note that they are not instant and depend on iOS background refresh.
+- **iOS widget** (small / medium) with the Mac widget's layout (§69.2, now shared as `PlayerIdentityWidget/StatusWidgetLayout.swift`), fed from the snapshot copy in the companion's own App Group container.
+- The companion's own compact catalog (`tools/companion_l10n.py`, 53 keys × 26 languages; Turkish and English written out, the other 24 languages English placeholders for now); `tools/check-l10n-parity.sh` checks it too.
+
+### Changed
+- **`PlayerIdentityShared` Swift package** (`Shared/`, spec §95.2): the `StatusSnapshot` model moved there from the Mac core (the Mac keeps the builder and the writer and imports the package), plus a new A2S_INFO-only client on Network.framework (one attempt, 3 s deadline; the challenge reply is answered inside it). The file format is unchanged byte for byte.
+- The Mac widget draws through the shared layout; its look and texts are unchanged.
+
+### Safety
+- The phone **never** checks a ban, **never** writes into the sync folder (it writes only its preferences and its App Group widget copy), changes no identity and has no telemetry; its only network use is the Live Query. Tests: a recording file system sees no write into the sync folder in any flow, source scans find no ban-check code, HTTP or Mac core source in the companion, and the live query sends A2S_INFO only.
+
 ## [2.35.0] - 2026-12-04
 
 ### Added

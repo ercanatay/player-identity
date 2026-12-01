@@ -8,11 +8,19 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-RESOURCES="$ROOT/PlayerIdentity/Resources"
 LANGUAGES="tr en de fr es it pt nl sv pl cs ro hu el bg uk ru ar fa hi zh-Hans ja ko id az vi"
+
+# The Mac catalog and the iPhone companion's own compact catalog (§95.6) are checked separately.
+CATALOGS="PlayerIdentity/Resources PlayerIdentityCompanion/Resources"
 
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
+
+STATUS=0
+for catalog in $CATALOGS; do
+RESOURCES="$ROOT/$catalog"
+rm -f "$TMP"/*.json "$TMP"/*.error
+echo "$catalog:"
 
 for lang in $LANGUAGES; do
   file="$RESOURCES/$lang.lproj/Localizable.strings"
@@ -26,7 +34,7 @@ for lang in $LANGUAGES; do
   rm -f "$TMP/$lang.error"
 done
 
-python3 - "$TMP" $LANGUAGES <<'PY'
+if ! python3 - "$TMP" $LANGUAGES <<'PY'
 import json, os, re, sys
 from collections import Counter
 
@@ -69,3 +77,8 @@ if problems:
     sys.exit(1)
 print("OK")
 PY
+then
+  STATUS=1
+fi
+done
+exit $STATUS

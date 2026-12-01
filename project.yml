@@ -4,7 +4,12 @@ options:
   developmentLanguage: en
   deploymentTarget:
     macOS: "14.0"
+    iOS: "18.0"
   createIntermediateGroups: true
+# §95.2 platform-independent code shared by the Mac app and the iPhone companion (StatusSnapshot model, A2S_INFO client).
+packages:
+  PlayerIdentityShared:
+    path: Shared
 settings:
   base:
     SWIFT_VERSION: "6.0"
@@ -16,9 +21,9 @@ settings:
     ENABLE_APP_SANDBOX: NO
     ENABLE_USER_SCRIPT_SANDBOXING: YES
     SWIFT_STRICT_CONCURRENCY: complete
-    # Shared by the app and the bundled CLI (§34).
-    MARKETING_VERSION: "2.35.0"
-    CURRENT_PROJECT_VERSION: "67"
+    # Shared by the app and the bundled CLI (§34). The iPhone companion has its own version (target settings below).
+    MARKETING_VERSION: "3.0.0"
+    CURRENT_PROJECT_VERSION: "68"
 targets:
   PlayerIdentity:
     type: application
@@ -26,6 +31,7 @@ targets:
     sources:
       - path: PlayerIdentity
     dependencies:
+      - package: PlayerIdentityShared
       # §34: the CLI ships inside the app as Contents/Helpers/playeridentityctl.
       - target: playeridentityctl
         embed: true
@@ -127,6 +133,8 @@ targets:
       - path: PlayerIdentity/Core
       - path: PlayerIdentity/CLI
       - path: PlayerIdentityCLI
+    dependencies:
+      - package: PlayerIdentityShared
     settings:
       configs:
         Release:
@@ -168,9 +176,129 @@ targets:
         name: L10nTooling
     dependencies:
       - target: PlayerIdentity
+      - package: PlayerIdentityShared
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: tr.ercanatay.playeridentity.tests
+        GENERATE_INFOPLIST_FILE: YES
+  # §95 iPhone companion (read only): reads `status-snapshot.json` from the sync folder the user picks (security-scoped
+  # bookmark), never writes into it, never checks a ban. Its only network use is the A2S_INFO "Live query".
+  PlayerIdentityCompanion:
+    type: application
+    platform: iOS
+    sources:
+      - path: PlayerIdentityCompanion
+      # §69.2 the widget layout, so the app target sees the same types as its widget.
+      - path: PlayerIdentityWidget/StatusWidgetLayout.swift
+    dependencies:
+      - package: PlayerIdentityShared
+      - target: PlayerIdentityCompanionWidget
+        embed: true
+        codeSign: true
+    info:
+      path: PlayerIdentityCompanion/Info.plist
+      properties:
+        CFBundleDisplayName: Player Identity
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CFBundleLocalizations: [tr, en, de, fr, es, it, pt, nl, sv, pl, cs, ro, hu, el, bg, uk, ru, ar, fa, hi, zh-Hans, ja, ko, id, az, vi]
+        LSRequiresIPhoneOS: true
+        UILaunchScreen: {}
+        UIApplicationSupportsIndirectInputEvents: true
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        # §95.5 background refresh of the snapshot (not instant; iOS decides when).
+        UIBackgroundModes: [fetch]
+        BGTaskSchedulerPermittedIdentifiers: [tr.ercanatay.playeridentity.companion.refresh]
+        # §95.6 the live query may reach a server on the local network.
+        NSLocalNetworkUsageDescription: The live query asks a game server on your network for its name, map and players (A2S_INFO).
+        ITSAppUsesNonExemptEncryption: false
+    entitlements:
+      path: PlayerIdentityCompanion/PlayerIdentityCompanion.entitlements
+      properties:
+        # The widget reads the companion's own snapshot copy here (never the sync folder).
+        com.apple.security.application-groups: [group.tr.ercanatay.playeridentity.companion]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: tr.ercanatay.playeridentity.companion
+        PRODUCT_NAME: PlayerIdentityCompanion
+        MARKETING_VERSION: "1.0"
+        CURRENT_PROJECT_VERSION: "1"
+        TARGETED_DEVICE_FAMILY: "1"
+        GENERATE_INFOPLIST_FILE: NO
+        SWIFT_EMIT_LOC_STRINGS: NO
+  # §95.5 iOS widget (small + medium), the Mac widget's layout (§69.2) fed from the companion's App Group copy.
+  PlayerIdentityCompanionWidget:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: PlayerIdentityCompanionWidget
+      - path: PlayerIdentityWidget/StatusWidgetLayout.swift
+      - path: PlayerIdentityCompanion/Core
+      - path: PlayerIdentityCompanion/Resources
+        includes:
+          - "*.lproj/Localizable.strings"
+        buildPhase: resources
+    dependencies:
+      - package: PlayerIdentityShared
+    info:
+      path: PlayerIdentityCompanionWidget/Info.plist
+      properties:
+        CFBundleDisplayName: Player Identity
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CFBundleLocalizations: [tr, en, de, fr, es, it, pt, nl, sv, pl, cs, ro, hu, el, bg, uk, ru, ar, fa, hi, zh-Hans, ja, ko, id, az, vi]
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    entitlements:
+      path: PlayerIdentityCompanionWidget/PlayerIdentityCompanionWidget.entitlements
+      properties:
+        com.apple.security.application-groups: [group.tr.ercanatay.playeridentity.companion]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: tr.ercanatay.playeridentity.companion.widget
+        PRODUCT_NAME: PlayerIdentityCompanionWidget
+        MARKETING_VERSION: "1.0"
+        CURRENT_PROJECT_VERSION: "1"
+        TARGETED_DEVICE_FAMILY: "1"
+        GENERATE_INFOPLIST_FILE: NO
+        SKIP_INSTALL: YES
+        SWIFT_EMIT_LOC_STRINGS: NO
+        LD_RUNPATH_SEARCH_PATHS: "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks"
+  # §95.7 companion logic tests, run on macOS (no simulator needed): the platform-independent companion core, the
+  # shared package, the widget mapping, and source scans of everything the companion ships.
+  PlayerIdentityCompanionTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources:
+      - path: PlayerIdentityCompanionTests
+      - path: PlayerIdentityCompanion/Core
+      - path: PlayerIdentityWidget/StatusWidgetLayout.swift
+      - path: PlayerIdentityCompanionWidget/CompanionWidgetContent.swift
+      - path: PlayerIdentityCompanion/Resources
+        includes:
+          - "*.lproj/Localizable.strings"
+        buildPhase: resources
+      # Copies of the shipped sources for the scans (read from the test bundle, not ~/Documents).
+      - path: PlayerIdentityCompanion
+        type: folder
+        buildPhase: resources
+        name: ScannedCompanion
+      - path: PlayerIdentityCompanionWidget
+        type: folder
+        buildPhase: resources
+        name: ScannedCompanionWidget
+      - path: Shared/Sources
+        type: folder
+        buildPhase: resources
+        name: ScannedShared
+      # The companion targets' source lists are checked: no Mac core source is compiled into them.
+      - path: project.yml
+        buildPhase: resources
+    dependencies:
+      - package: PlayerIdentityShared
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: tr.ercanatay.playeridentity.companion.tests
         GENERATE_INFOPLIST_FILE: YES
   # §41 UI smoke test: local only (own scheme below; the PlayerIdentity scheme and CI do not run it).
   PlayerIdentityUITests:
@@ -201,6 +329,7 @@ schemes:
       targets:
         PlayerIdentity: all
         PlayerIdentityTests: [test]
+        PlayerIdentityCompanionTests: [test]
     run:
       config: Debug
     test:
@@ -210,3 +339,13 @@ schemes:
       language: tr
       targets:
         - PlayerIdentityTests
+        - PlayerIdentityCompanionTests
+  # §95 the iPhone companion (iOS 18+); built for the simulator without signing in CI and locally.
+  PlayerIdentityCompanion:
+    build:
+      targets:
+        PlayerIdentityCompanion: all
+    run:
+      config: Debug
+    archive:
+      config: Release

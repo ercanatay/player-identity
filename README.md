@@ -58,6 +58,10 @@ folder (`profile.json`, history, metrics, updates).
 
 ---
 
+## What's new in v3.0.0
+
+- **iPhone companion (read only)**: see [iPhone companion](docs/FEATURES.md#iphone-companion-companion-10-mac-30). Pick the Mac's sync folder in iCloud Drive on the phone and see the last ban decisions, CIDs, quality results, waits and owner outages; a live A2S_INFO query from the phone; background-refresh notifications and a small / medium widget. The phone never checks a ban and never writes into the folder. The Mac now shares its snapshot model through the `PlayerIdentityShared` Swift package.
+
 ## What's new in v2.31.0
 
 - **Connection quality test and route test**: see [Connection quality and route test](#connection-quality-and-route-test-231). Loss, jitter and delay on the local network, the path and the server in one 30-second test, and a `traceroute` page that says where the problem starts without crying wolf about rate-limited routers.
@@ -160,6 +164,7 @@ Earlier releases are listed in [`CHANGELOG.md`](CHANGELOG.md).
 | **RCON** | Read-only RCON console with fixed commands; password in the Keychain |
 | **Engine** | macOS hardware identity health and a confirmed, backed-up install of the compatible upstream engine (the CID may change) |
 | **Widget** | macOS 14 small/medium widget with status and server ping |
+| **iPhone companion** | Read-only iOS 18 app: the Mac's last ban decisions, CID, quality, waits and owner outages from `status-snapshot.json` in iCloud Drive; a phone-side A2S_INFO live query; local notifications and a widget; never checks bans or writes the folder (Mac 3.0 + Companion 1.0) |
 | **macOS integration** | Spotlight server search and a 7-day ban summary at launch |
 
 ---

@@ -75,113 +75,39 @@ enum WidgetText {
     }
 }
 
-// MARK: - Views
+// MARK: - Views (the layout is shared with the iPhone companion widget: `StatusWidgetLayout.swift`)
 
 struct SnapshotWidgetView: View {
-    @Environment(\.widgetFamily) private var family
     let entry: SnapshotEntry
 
     var body: some View {
-        Group {
-            if let snapshot = entry.snapshot {
-                if family == .systemMedium { MediumView(snapshot: snapshot) } else { SmallView(snapshot: snapshot) }
-            } else {
-                EmptyStateView()
-            }
-        }
-        .containerBackground(.fill.tertiary, for: .widget)
-        .widgetURL(WidgetTimeline.deepLink)
+        StatusWidgetLayoutView(content: entry.snapshot.map(StatusWidgetContent.init(snapshot:)), emptyText: WidgetText.text(.widgetOpenApp))
+            .containerBackground(.fill.tertiary, for: .widget)
+            .widgetURL(WidgetTimeline.deepLink)
     }
 }
 
-private func color(_ status: WidgetStatus) -> Color {
-    switch status {
-    case .green: return .green
-    case .orange: return .orange
-    case .red: return .red
-    case .unknown: return .secondary
+extension StatusWidgetContent {
+    /// The Mac's texts: overall status, short CID, "Last check: 14:05"; rows with the ban text and the ping.
+    init(snapshot: WidgetSnapshot) {
+        let time = WidgetText.time(snapshot.updatedAt)
+        self.init(level: StatusWidgetLevel(snapshot.status), title: WidgetText.text(snapshot.status.textKey),
+                  badge: snapshot.cidShort.map { "CID \($0)" }, footer: WidgetText.format(.topbarLastCheck, time), headerTime: time,
+                  rows: snapshot.servers.map { server in
+                      Row(label: server.label, level: StatusWidgetLevel(server.banLevel), status: WidgetText.text(server.banTextKey),
+                          trailing: server.ping.map { WidgetText.format(.serverInfoPing, String($0)) } ?? "\u{2014}")
+                  },
+                  noRowsText: WidgetText.text(.widgetNoServers))
     }
 }
 
-struct EmptyStateView: View {
-    var body: some View {
-        VStack(spacing: 6) {
-            Image(systemName: "person.text.rectangle")
-                .font(.title2)
-                .foregroundStyle(.secondary)
-            Text(WidgetText.text(.widgetOpenApp))
-                .font(.callout.weight(.medium))
-                .multilineTextAlignment(.center)
+extension StatusWidgetLevel {
+    init(_ status: WidgetStatus) {
+        switch status {
+        case .green: self = .green
+        case .orange: self = .orange
+        case .red: self = .red
+        case .unknown: self = .unknown
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-}
-
-struct SmallView: View {
-    let snapshot: WidgetSnapshot
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Image(systemName: snapshot.status.symbolName)
-                .font(.title)
-                .foregroundStyle(color(snapshot.status))
-            Text(WidgetText.text(snapshot.status.textKey))
-                .font(.headline)
-                .lineLimit(2)
-            Spacer(minLength: 0)
-            if let cid = snapshot.cidShort {
-                Text(verbatim: "CID \(cid)")
-                    .font(.caption.monospaced())
-                    .lineLimit(1)
-            }
-            Text(WidgetText.format(.topbarLastCheck, WidgetText.time(snapshot.updatedAt)))
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-    }
-}
-
-struct MediumView: View {
-    let snapshot: WidgetSnapshot
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 6) {
-                Image(systemName: snapshot.status.symbolName)
-                    .foregroundStyle(color(snapshot.status))
-                Text(WidgetText.text(snapshot.status.textKey))
-                    .font(.headline)
-                Spacer(minLength: 4)
-                Text(WidgetText.time(snapshot.updatedAt))
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-            }
-            if snapshot.servers.isEmpty {
-                Text(WidgetText.text(.widgetNoServers))
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-            }
-            ForEach(Array(snapshot.servers.enumerated()), id: \.offset) { _, server in
-                HStack(spacing: 6) {
-                    Image(systemName: server.banLevel.symbolName)
-                        .foregroundStyle(color(server.banLevel))
-                    Text(verbatim: server.label)
-                        .font(.callout.weight(.medium))
-                        .lineLimit(1)
-                    Spacer(minLength: 4)
-                    Text(WidgetText.text(server.banTextKey))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                    Text(verbatim: server.ping.map { WidgetText.format(.serverInfoPing, String($0)) } ?? "\u{2014}")
-                        .font(.caption.monospacedDigit())
-                        .frame(minWidth: 44, alignment: .trailing)
-                }
-            }
-            Spacer(minLength: 0)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 }

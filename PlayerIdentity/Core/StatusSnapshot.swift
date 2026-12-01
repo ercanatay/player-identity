@@ -1,82 +1,10 @@
 import Foundation
+import PlayerIdentityShared
 
-// MARK: - §95.3 status-snapshot.json (Mac → sync folder, read by the iPhone companion)
-
-/// What the Mac tells the companion: the servers with their last decision, the active waits, the last owner outages and the
-/// last quality result per server. By design there is **no** raw identity, no public or LAN address of the user, no
-/// note and no file path in it; the CID is the full CID of the server entry (the only identity-like field).
-struct StatusSnapshot: Codable, Sendable, Equatable {
-    static let fileName = "status-snapshot.json"
-    static let currentSchemaVersion = 1
-    /// Written at most this often (seconds).
-    static let minInterval: TimeInterval = 30
-    static let ownerIncidentLimit = 10
-
-    struct Server: Codable, Sendable, Equatable {
-        var id: UUID
-        var label: String
-        var host: String
-        var port: Int
-        /// ISO 8601 UTC; `nil` while never checked.
-        var lastCheck: Date?
-        /// `BanStatus` raw value of the last decision; `nil` while never checked.
-        var verdict: String?
-        /// Full CID of the server; `nil` when unknown or not used (GoldSrc 48).
-        var cid: String?
-        var players: Int?
-        var maxPlayers: Int?
-        var map: String?
-        var watched: Bool
-        var owner: Bool
-    }
-
-    struct Wait: Codable, Sendable, Equatable {
-        var id: UUID
-        var serverID: UUID
-        var label: String
-        var host: String
-        var port: Int
-        var startedAt: Date
-        var needSlots: Int
-        var players: Int?
-        var maxPlayers: Int?
-        var map: String?
-    }
-
-    struct Incident: Codable, Sendable, Equatable {
-        var id: UUID
-        var serverID: UUID
-        var start: Date
-        var end: Date?
-        var durationSec: Int?
-        var lastMap: String?
-    }
-
-    struct Quality: Codable, Sendable, Equatable {
-        var ts: Date
-        /// `QualityVerdict` raw value.
-        var verdict: String
-        var lossPct: Double
-        var jitterMs: Double?
-        var durationSec: Int
-    }
-
-    var schemaVersion = StatusSnapshot.currentSchemaVersion
-    /// ISO 8601 UTC: how fresh the data is (the companion shows a strip when it is over an hour old).
-    var writtenAt: Date
-    var appVersion: String
-    var servers: [Server]
-    var waits: [Wait]
-    var ownerIncidents: [Incident]
-    /// Keyed by the server id (`UUID` string).
-    var quality: [String: Quality]
-
-    static func encoder() -> JSONEncoder { HistoryCoding.makeEncoder(pretty: true) }
-
-    func encoded() throws -> Data { try Self.encoder().encode(self) }
-
-    static func decode(_ data: Data) throws -> StatusSnapshot { try HistoryCoding.makeDecoder().decode(StatusSnapshot.self, from: data) }
-}
+// MARK: - §95.3 status-snapshot.json, Mac side
+//
+// The model (`StatusSnapshot`) lives in the `PlayerIdentityShared` package (§95.2), shared with the iPhone companion.
+// The builder and the writer stay here: they read the Mac's own records and only the Mac writes the file.
 
 /// Everything the builder is given (collected by the app; the builder reads nothing).
 struct StatusSnapshotInput: Sendable {

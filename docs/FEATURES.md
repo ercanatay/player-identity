@@ -898,6 +898,20 @@ CLI: `playeridentityctl owner status | incidents [--days N] | export --format cs
 ## Status snapshot for the iPhone companion (2.35, Mac side)
 With a sync folder chosen (§71) the app writes `status-snapshot.json` into it — atomically, at most every 30 s, after a check round, a wait change, an owner outage and when the folder is chosen (a change inside the 30 s goes out with the next trigger). Without a sync folder nothing is written or created. Schema: `{schemaVersion: 1, writtenAt, appVersion, servers: [{id, label, host, port, lastCheck, verdict, cid, players?, maxPlayers?, map?, watched, owner}], waits: [{id, serverID, label, host, port, startedAt, needSlots, players?, maxPlayers?, map?}], ownerIncidents: [last 10: {id, serverID, start, end?, durationSec?, lastMap?}], quality: {serverID: {ts, verdict, lossPct, jitterMs?, durationSec}}}`. `writtenAt` is ISO 8601 UTC. The CID is the server entry's full CID (none for GoldSrc 48 servers); there is no raw identity, no public / LAN address of yours, no note and no path. A write error is logged once (error log, `sync`) until a write works again.
 
+## iPhone companion (Companion 1.0, Mac 3.0)
+A separate, **read-only** iOS 18 app (`PlayerIdentityCompanion`, bundle `tr.ercanatay.playeridentity.companion`) that shows what the Mac wrote into `status-snapshot.json`. There is no server and no push: the Mac and the phone only share the sync folder.
+
+- **Setup:** on the Mac choose a sync folder **inside iCloud Drive** (Settings → Data → Sync Folder) and press Refresh once; on the phone tap **Choose Folder** (`UIDocumentPickerViewController`) and pick the same folder. The app keeps a security-scoped bookmark of it. Without a `status-snapshot.json` in the folder it explains these steps again.
+- **Servers:** label, the Mac's last decision badge (Banned / No block / Unreachable / Unknown / Not checked yet), "On the Mac 12 min ago", players and map. Pull to refresh re-reads the file.
+- **Details:** the last decision, the **CID** (copy), the last quality test (verdict, loss, jitter, time), the Mac's summary, and **Live Query** — an A2S_INFO from the phone to that server (players, map, ping labelled *measured from this phone*). The live result never replaces the Mac's decision.
+- **Waits:** the Mac's active waits, read only (they are started and ended on the Mac). **Owner:** the owner servers' last state and their outages (the last ten).
+- **Freshness:** when `writtenAt` is more than an hour old a strip says "Last data from the Mac 3 hr. ago — the Mac may be off or asleep."
+- **Notifications:** `BGAppRefreshTask` re-reads the file and posts **local** notifications for a ban decision change (banned ↔ no block), an owner outage starting / ending, and a wait whose slot opened. They are not instant: iOS decides when background refresh runs; the Mac's notifications are the instant ones.
+- **Widget:** small / medium, the same layout as the Mac widget (§69.2), fed from a copy of the snapshot in the companion's own App Group container.
+- **What it never does:** check a ban (the phone's public IP differs from the Mac's, so the answer would be wrong), write into the sync folder, change an identity, send telemetry. Its only network use is the Live Query (UDP A2S_INFO, one attempt, 3 s).
+- **Shared code:** the `PlayerIdentityShared` Swift package (`Shared/`) holds only the `StatusSnapshot` model and the A2S_INFO client (Network.framework); the Mac app imports it. Nothing macOS specific (engine, cfg, identity files, processes) is in it.
+- **Languages:** the companion has its own compact catalog (`tools/companion_l10n.py`, 53 keys × 26 languages); Turkish and English are written out, the other 24 languages show English until they are translated.
+
 ## Accessibility and keyboard
 | Key | Where | Action |
 |---|---|---|
@@ -963,6 +977,7 @@ Game data is read from `~/Library/Application Support/Xash3D FWGS/<gamedir>` and
 | Host names | System DNS resolver |
 | Connection quality (2.31) | The server and your default gateway: **ICMP echo** and UDP A2S_INFO, only when you start a test |
 | Route test (2.31) | `/usr/sbin/traceroute` process, only when you start it; optional Team Cymru DNS TXT (`origin.asn.cymru.com`) when "Show the network owner" is on (off by default) |
+| iPhone companion (Companion 1.0) | Only the server you query with **Live Query**, UDP A2S_INFO, when you press it; no HTTP, no ban check |
 
 There is **no telemetry**. Notes, history and the record are never uploaded. The ban-list URL and the server page are opened in your browser only when you click.
 

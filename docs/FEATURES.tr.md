@@ -875,6 +875,21 @@ Arayüz: satırda ⏳, ayrıntılarda bekleme kartı, menü çubuğunda **Bitir*
 
 Girdiler: etkin değerler (`userconfig.cfg` > `config.cfg` > motor varsayılanı), seçili sunucunun **A2S_RULES** sınırları (`sv_maxrate`, `sv_minrate`, `sv_maxupdaterate`, `sv_minupdaterate`; sorgu başarısızsa "Sunucu kuralları okunamadı; genel değerler kullanıldı.") ve son kalite testiniz. Her öneri: önem (bilgi / öneri / uyarı), mevcut → önerilen, tek cümlelik neden, kaynak ("sunucu kuralı" / "genel"). Başlık her zaman: "Bunlar öneridir; sunucunun kuralları önceliklidir. Bazı turnuva sunucuları belirli değerleri zorunlu tutar." **Uygula** / **Seçilenleri uygula** §91 yazma yolunu kullanır (önizleme, onay, anlık görüntü, `*.appbak`, atomik değiştirme, oyun çalışırken red); **Bu öneriyi gizle** anahtar ve profil bazında saklanır. Orta / Kötü kalite sonucu buraya bağlantı verir. CLI: `playeridentityctl cfg check [--server host:port] [--json]` (yalnız okur; çıkış 0 öneri yok, 13 öneri var).
 
+## iPhone arkadaşı (Companion 1.0, Mac 3.0)
+Ayrı, **salt okunur** bir iOS 18 uygulaması (`PlayerIdentityCompanion`, paket `tr.ercanatay.playeridentity.companion`): Mac'in senkron klasörüne yazdığı `status-snapshot.json` dosyasını gösterir. Sunucu ve push bildirimi yoktur; Mac ile telefon yalnız senkron klasörünü paylaşır.
+
+- **Durum anlık görüntüsü (Mac 2.35+):** senkron klasörü seçiliyse Mac her kontrol turu, bekleme değişimi ve sahip kesintisinden sonra (en sık 30 sn'de bir, atomik) `status-snapshot.json` yazar. Ham kimlik, sizin genel/yerel IP'niz, notlar ve dosya yolları içinde **yoktur**.
+- **Kurulum:** Mac'te senkron klasörünü **iCloud Drive içinde** seçin (Ayarlar → Veri → Senkron klasörü) ve bir kez Yenile'ye basın; telefonda **Klasör seç** (`UIDocumentPickerViewController`) ile aynı klasörü seçin. Uygulama klasörün güvenlik kapsamlı yer imini saklar. Klasörde `status-snapshot.json` yoksa bu adımları yeniden anlatır.
+- **Sunucular:** etiket, Mac'in son karar rozeti (Banlı / Engel yok / Erişilemiyor / Belirsiz / Henüz kontrol edilmedi), "Mac'te 12 dk önce", oyuncu ve harita. Çek-yenile dosyayı yeniden okur.
+- **Ayrıntı:** son karar, **CID** (kopyala), son kalite testi (karar, kayıp, jitter, zaman), Mac'ten gelen özet ve **Canlı sorgu** — telefondan o sunucuya A2S_INFO (oyuncu, harita, *telefondan ölçüldü* etiketli ping). Canlı sonuç Mac'in kararının yerine geçmez.
+- **Beklemeler:** Mac'teki aktif beklemeler, salt okunur (Mac'te başlatılır ve bitirilir). **Sahip:** sahip sunucularının son durumu ve kesintileri (son on).
+- **Veri tazeliği:** `writtenAt` bir saatten eskiyse üst şerit: "Mac'ten son veri 3 sa önce — Mac kapalı veya uyuyor olabilir."
+- **Bildirimler:** `BGAppRefreshTask` dosyayı yeniden okur; ban kararı değişimi (banlı ↔ engel yok), sahip kesintisinin başlaması / bitmesi ve yeri açılan bekleme için **yerel** bildirim gönderir. Bildirimler anlık değildir; iOS arka plan yenilemesine bağlıdır. Anlık uyarı için Mac bildirimleri esastır.
+- **Widget:** küçük / orta, Mac widget'ıyla aynı düzen (§69.2); arkadaşın kendi App Group kapsayıcısındaki anlık görüntü kopyasından beslenir.
+- **Asla yapmadıkları:** ban kontrolü (telefonun genel IP'si Mac'inkinden farklı olduğu için sonuç yanlış olurdu), senkron klasörüne yazma, kimlik değiştirme, telemetri. Tek ağ kullanımı Canlı sorgudur (UDP A2S_INFO, tek deneme, 3 sn).
+- **Paylaşılan kod:** `PlayerIdentityShared` Swift paketi (`Shared/`) yalnız `StatusSnapshot` modelini ve A2S_INFO istemcisini (Network.framework) içerir; Mac uygulaması onu içe aktarır. macOS'a özgü hiçbir şey (motor, cfg, kimlik dosyaları, süreçler) pakette yoktur.
+- **Diller:** arkadaşın kendi kompakt kataloğu vardır (`tools/companion_l10n.py`, 53 anahtar × 26 dil); Türkçe ve İngilizce yazılıdır, diğer 24 dil çevrilene kadar İngilizce gösterir.
+
 ## Erişilebilirlik ve klavye
 | Tuş | Nerede | Eylem |
 |---|---|---|
@@ -940,6 +955,7 @@ Oyun verileri `~/Library/Application Support/Xash3D FWGS/<gamedir>` ve modeller 
 | Host adları | Sistem DNS çözümleyicisi |
 | Bağlantı kalitesi (2.31) | Sunucu ve varsayılan ağ geçidiniz: **ICMP echo** ve UDP A2S_INFO, yalnız test başlattığınızda |
 | Rota testi (2.31) | `/usr/sbin/traceroute` süreci, yalnız başlattığınızda; "Ağ sahibini göster" açıksa (varsayılan kapalı) isteğe bağlı Team Cymru DNS TXT (`origin.asn.cymru.com`) |
+| iPhone arkadaşı (Companion 1.0) | Yalnız **Canlı sorgu** ile sorguladığınız sunucu, UDP A2S_INFO, bastığınızda; HTTP yok, ban kontrolü yok |
 
 **Telemetri yoktur**. Notlar, geçmiş ve kayıt asla yüklenmez. Ban listesi URL'si ve sunucu sayfası yalnızca siz tıkladığınızda tarayıcınızda açılır.
 
