@@ -5,25 +5,25 @@ import PlayerIdentityShared
 struct WaitsView: View {
     let model: CompanionModel
     @Binding var showSetup: Bool
+    @State private var now = Date()
 
     var body: some View {
         List {
-            StatusHeaderSection(model: model)
+            StatusHeaderSection(model: model, now: now)
             if let snapshot = model.snapshot {
                 Section {
                     if snapshot.waits.isEmpty {
                         Text(CompanionL10n.text(.waitsEmpty)).foregroundStyle(.secondary)
                     }
-                    TimelineView(.periodic(from: .now, by: 60)) { context in
-                        ForEach(snapshot.waits, id: \.id) { wait in
-                            WaitRow(wait: wait, now: context.date)
-                        }
+                    ForEach(snapshot.waits, id: \.id) { wait in
+                        WaitRow(wait: wait, now: now)
                     }
                 } footer: {
                     Text(CompanionL10n.text(.waitsReadOnly))
                 }
             }
         }
+        .minuteClock(now: $now)
         .navigationTitle(CompanionL10n.text(.tabWaits))
         .refreshable { await model.reload() }
         .toolbar { FolderToolbarButton(showSetup: $showSetup) }
@@ -57,30 +57,30 @@ struct WaitRow: View {
 struct OwnerView: View {
     let model: CompanionModel
     @Binding var showSetup: Bool
+    @State private var now = Date()
 
     var body: some View {
         List {
-            StatusHeaderSection(model: model)
+            StatusHeaderSection(model: model, now: now)
             if model.snapshot != nil {
                 if model.ownerServers.isEmpty {
                     Text(CompanionL10n.text(.ownerEmpty)).foregroundStyle(.secondary)
                 }
-                TimelineView(.periodic(from: .now, by: 60)) { context in
-                    ForEach(model.ownerServers, id: \.id) { server in
-                        Section {
-                            ServerRow(server: server, now: context.date)
-                            let incidents = model.incidents(for: server.id)
-                            if incidents.isEmpty {
-                                Text(CompanionL10n.text(.ownerNoOutages)).font(.caption).foregroundStyle(.secondary)
-                            }
-                            ForEach(incidents, id: \.id) { incident in IncidentRow(incident: incident) }
-                        } header: {
-                            Text(verbatim: server.label)
+                ForEach(model.ownerServers, id: \.id) { server in
+                    Section {
+                        ServerRow(server: server, now: now)
+                        let incidents = model.incidents(for: server.id)
+                        if incidents.isEmpty {
+                            Text(CompanionL10n.text(.ownerNoOutages)).font(.caption).foregroundStyle(.secondary)
                         }
+                        ForEach(incidents, id: \.id) { incident in IncidentRow(incident: incident) }
+                    } header: {
+                        Text(verbatim: server.label)
                     }
                 }
             }
         }
+        .minuteClock(now: $now)
         .navigationTitle(CompanionL10n.text(.tabOwner))
         .refreshable { await model.reload() }
         .toolbar { FolderToolbarButton(showSetup: $showSetup) }

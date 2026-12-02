@@ -219,6 +219,10 @@ targets:
         com.apple.security.application-groups: [group.tr.ercanatay.playeridentity.companion]
     settings:
       base:
+        DEVELOPMENT_TEAM: GJ3Y762WQ9
+        CODE_SIGN_STYLE: Automatic
+        CODE_SIGN_IDENTITY: "Apple Development"
+        CODE_SIGN_INJECT_BASE_ENTITLEMENTS: NO
         PRODUCT_BUNDLE_IDENTIFIER: tr.ercanatay.playeridentity.companion
         PRODUCT_NAME: PlayerIdentityCompanion
         MARKETING_VERSION: "1.0"
@@ -226,6 +230,22 @@ targets:
         TARGETED_DEVICE_FAMILY: "1"
         GENERATE_INFOPLIST_FILE: NO
         SWIFT_EMIT_LOC_STRINGS: NO
+  # iOS companion screenshot UI test (smoke test + App Store screenshots).
+  PlayerIdentityCompanionUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: PlayerIdentityCompanionUITests
+    dependencies:
+      - target: PlayerIdentityCompanion
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: tr.ercanatay.playeridentity.companion.uitests
+        DEVELOPMENT_TEAM: GJ3Y762WQ9
+        CODE_SIGN_STYLE: Automatic
+        CODE_SIGN_IDENTITY: "Apple Development"
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: PlayerIdentityCompanion
   # §95.5 iOS widget (small + medium), the Mac widget's layout (§69.2) fed from the companion's App Group copy.
   PlayerIdentityCompanionWidget:
     type: app-extension
@@ -255,6 +275,10 @@ targets:
         com.apple.security.application-groups: [group.tr.ercanatay.playeridentity.companion]
     settings:
       base:
+        DEVELOPMENT_TEAM: GJ3Y762WQ9
+        CODE_SIGN_STYLE: Automatic
+        CODE_SIGN_IDENTITY: "Apple Development"
+        CODE_SIGN_INJECT_BASE_ENTITLEMENTS: NO
         PRODUCT_BUNDLE_IDENTIFIER: tr.ercanatay.playeridentity.companion.widget
         PRODUCT_NAME: PlayerIdentityCompanionWidget
         MARKETING_VERSION: "1.0"
@@ -347,5 +371,33 @@ schemes:
         PlayerIdentityCompanion: all
     run:
       config: Debug
+    test:
+      config: Debug
+      gatherCoverageData: false
+      targets:
+        - PlayerIdentityCompanionTests
+        - PlayerIdentityCompanionUITests
     archive:
       config: Release
+  # Companion screenshot UI test only (simulator).
+  PlayerIdentityCompanionUITests:
+    build:
+      targets:
+        PlayerIdentityCompanion: all
+        PlayerIdentityCompanionUITests: [test]
+    test:
+      config: Debug
+      gatherCoverageData: false
+      targets:
+        - PlayerIdentityCompanionUITests
+  # Companion logic tests only. The test target is macOS (see above), so the iOS app is not in the build list:
+  # it would limit the destinations to iOS / "Designed for iPad", where a hostless macOS bundle cannot run.
+  PlayerIdentityCompanionTests:
+    build:
+      targets:
+        PlayerIdentityCompanionTests: [test]
+    test:
+      config: Debug
+      gatherCoverageData: false
+      targets:
+        - PlayerIdentityCompanionTests

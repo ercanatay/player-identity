@@ -6,21 +6,21 @@ import PlayerIdentityShared
 struct ServersView: View {
     let model: CompanionModel
     @Binding var showSetup: Bool
+    @State private var now = Date()
 
     var body: some View {
         List {
-            StatusHeaderSection(model: model)
+            StatusHeaderSection(model: model, now: now)
             if let snapshot = model.snapshot {
                 if snapshot.servers.isEmpty {
                     Text(CompanionL10n.text(.serversEmpty)).foregroundStyle(.secondary)
                 }
-                TimelineView(.periodic(from: .now, by: 60)) { context in
-                    ForEach(snapshot.servers, id: \.id) { server in
-                        NavigationLink(value: server.id) { ServerRow(server: server, now: context.date) }
-                    }
+                ForEach(snapshot.servers, id: \.id) { server in
+                    NavigationLink(value: server.id) { ServerRow(server: server, now: now) }
                 }
             }
         }
+        .minuteClock(now: $now)
         .navigationTitle(CompanionL10n.text(.tabServers))
         .navigationDestination(for: UUID.self) { id in ServerDetailView(model: model, serverID: id) }
         .refreshable { await model.reload() }
@@ -58,16 +58,15 @@ struct ServerDetailView: View {
     let model: CompanionModel
     let serverID: UUID
     @State private var copied = false
+    @State private var now = Date()
 
     var body: some View {
         if let server = model.server(serverID) {
             List {
-                StatusHeaderSection(model: model)
+                StatusHeaderSection(model: model, now: now)
                 Section(CompanionL10n.text(.detailLastDecision)) {
                     VerdictBadge(group: server.verdictGroup)
-                    TimelineView(.periodic(from: .now, by: 60)) { context in
-                        Text(macAgo(server.lastCheck, now: context.date)).foregroundStyle(.secondary)
-                    }
+                    Text(macAgo(server.lastCheck, now: now)).foregroundStyle(.secondary)
                 }
                 if let cid = server.cid, !cid.isEmpty {
                     Section {
@@ -97,6 +96,7 @@ struct ServerDetailView: View {
                 }
                 LiveQuerySection(model: model, serverID: serverID)
             }
+            .minuteClock(now: $now)
             .navigationTitle(server.label)
             .navigationBarTitleDisplayMode(.inline)
             .refreshable { await model.reload() }

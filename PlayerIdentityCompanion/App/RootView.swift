@@ -26,15 +26,14 @@ struct RootView: View {
 /// The freshness strip (§95.4, re-evaluated every minute) and a folder / file problem, above every list.
 struct StatusHeaderSection: View {
     let model: CompanionModel
+    let now: Date
 
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 60)) { context in
-            if let banner = model.staleBanner(now: context.date) {
-                Section {
-                    Label(banner, systemImage: "moon.zzz")
-                        .font(.callout)
-                        .foregroundStyle(.orange)
-                }
+        if let banner = model.staleBanner(now: now) {
+            Section {
+                Label(banner, systemImage: "moon.zzz")
+                    .font(.callout)
+                    .foregroundStyle(.orange)
             }
         }
         if let problem = model.problemKey {
